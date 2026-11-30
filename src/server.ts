@@ -14,6 +14,8 @@ import { config } from '@/config';
 import { typeDefs } from '@/graphql/schema';
 import { resolvers } from '@/graphql/resolvers';
 import { qpayCallbackRouter } from '@/routes/qpay-callback';
+import { emailUnsubscribeRouter } from '@/routes/email-unsubscribe';
+import { resumeInterruptedCampaigns } from '@/libs/email-campaigns/claim';
 import { GraphQLContext } from '@/types';
 import { prisma, databaseClient } from '@/database/prisma';
 import { redisClient } from '@/database/redis';
@@ -193,6 +195,9 @@ export class GraphQLServer {
     // QPay payment callback (public; secured by HMAC token in the URL +
     // re-verification against QPay inside confirmPayment).
     this.app.use('/api/payments/qpay', qpayCallbackRouter);
+
+    // Email unsubscribe (public; secured by an HMAC-signed token in the link).
+    this.app.use('/email', emailUnsubscribeRouter);
 
     // Custom request logging with response time
     this.app.use((req, res, next) => {
@@ -430,6 +435,9 @@ graphql_operations_total 0
           resolve();
         });
       });
+
+      // A deploy recreates the container mid-send: continue any campaign it left in SENDING.
+      void resumeInterruptedCampaigns(prisma);
 
       logger.info(`🚀 GraphQL Server ready at http://${config.host}:${config.port}/graphql`);
       logger.info(`📊 Health check available at http://${config.host}:${config.port}/health`);

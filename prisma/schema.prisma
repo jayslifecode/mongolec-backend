@@ -135,6 +135,10 @@ model User {
   createdStories Story[] @relation("StoryCreator")
   uploadedRallyMedia RallyMedia[] @relation("RallyMediaUploader")
 
+  // Email campaigns & contact replies
+  sentEmailCampaigns EmailCampaign[]
+  contactReplies     ContactMessageReply[]
+
   @@unique([email, tenantId])
   @@index([tenantId, isActive])
   @@index([tenantId, isActive, approvedAt])
@@ -1493,6 +1497,7 @@ model ContactMessage {
   status    ContactMessageStatus @default(NEW)
   createdAt DateTime             @default(now())
   updatedAt DateTime             @updatedAt
+  replies   ContactMessageReply[]
 
   @@index([tenantId])
   @@index([tenantId, status])
@@ -1564,4 +1569,98 @@ model ParticipantRally {
 
   @@unique([participantId, rallyId])
   @@map("participant_rallies")
+}
+
+// ============================================
+// EMAIL CAMPAIGNS & CONTACT REPLIES
+// ============================================
+
+enum EmailAudience {
+  NEWSLETTER
+  APPLICANTS
+  CUSTOMERS
+  CONTACTS
+  EVERYONE
+}
+
+enum EmailCampaignStatus {
+  SENDING
+  SENT
+  PARTIAL
+  FAILED
+}
+
+enum EmailRecipientStatus {
+  PENDING
+  SENT
+  FAILED
+  SKIPPED
+}
+
+model EmailCampaign {
+  id             String              @id @default(cuid())
+  tenantId       String? // null = all organisations
+  templateId     String
+  templateName   String
+  subject        String
+  audience       EmailAudience
+  status         EmailCampaignStatus @default(SENDING)
+  recipientCount Int                 @default(0)
+  sentCount      Int                 @default(0)
+  failedCount    Int                 @default(0)
+  skippedCount   Int                 @default(0)
+  sentById       String
+  sentBy         User                @relation(fields: [sentById], references: [id])
+  createdAt      DateTime            @default(now())
+  /// Bumped after every batch; a SENDING campaign with an old value was orphaned by a restart.
+  lastProgressAt DateTime            @default(now())
+  completedAt    DateTime?
+  errorMessage   String?
+  recipients     EmailCampaignRecipient[]
+
+  @@index([tenantId, createdAt])
+  @@map("email_campaigns")
+}
+
+model EmailCampaignRecipient {
+  id         String               @id @default(cuid())
+  campaignId String
+  campaign   EmailCampaign        @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  email      String
+  firstName  String?
+  tenantId   String
+  status     EmailRecipientStatus @default(PENDING)
+  resendId   String?
+  error      String?
+  sentAt     DateTime?
+
+  @@index([campaignId, status])
+  @@map("email_campaign_recipients")
+}
+
+model EmailOptOut {
+  id        String   @id @default(cuid())
+  tenantId  String
+  email     String // lower-case
+  source    String
+  createdAt DateTime @default(now())
+
+  @@unique([tenantId, email])
+  @@map("email_opt_outs")
+}
+
+model ContactMessageReply {
+  id        String          @id @default(cuid())
+  messageId String
+  message   ContactMessage  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  tenantId  String
+  subject   String
+  body      String          @db.Text
+  sentById  String
+  sentBy    User            @relation(fields: [sentById], references: [id])
+  resendId  String?
+  createdAt DateTime        @default(now())
+
+  @@index([messageId])
+  @@map("contact_message_replies")
 }

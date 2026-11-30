@@ -6,6 +6,7 @@ import { adminContactNotificationEmail } from '@/libs/email-templates/contact';
 import { createLogger } from '@/utils/logger';
 
 const logger = createLogger('TEAM_MUTATIONS');
+const MAX_EMAIL_LENGTH = 254;
 
 /** The tenant this request works in (a super_admin may name another one), else the user's own. */
 function requestTenantId(context: GraphQLContext): string | undefined {
@@ -159,7 +160,7 @@ export const teamMutations = {
         400
       );
     }
-    if (!email?.match(/^[^\s@]+@[^\s@]+\.[^\s@]+$/)) {
+    if (!email || email.length > MAX_EMAIL_LENGTH || !email.match(/^[^\s@]+@[^\s@]+\.[^\s@]+$/)) {
       throw new AppError('Valid email is required', ErrorType.VALIDATION_ERROR, 400);
     }
     if (!subject?.trim() || subject.trim().length > 500) {
