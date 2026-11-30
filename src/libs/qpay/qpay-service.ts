@@ -2,6 +2,7 @@ import { config } from '@/config';
 import { createLogger } from '@/utils/logger';
 import { createInvoice, checkPayment, cancelInvoice } from '@/libs/qpay/qpay-client';
 import { signOrderRef } from '@/libs/qpay/callback-token';
+import { notifyTeamOfPaidOrder } from '@/libs/merch-order-notifications';
 
 const logger = createLogger('QPAY_SERVICE');
 
@@ -154,6 +155,7 @@ export async function confirmPayment(prisma: any, orderId: string): Promise<void
   }
 
   logger.info(`Order ${orderId} confirmed PAID (payment ${paidRow.paymentId}); stock deducted`);
+  await notifyTeamOfPaidOrder(prisma, orderId);
 }
 
 export async function expireIfLapsed(prisma: any, orderId: string): Promise<void> {

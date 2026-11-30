@@ -3,6 +3,7 @@ import { sendEmail, getAdminNotifyEmail } from '@/libs/email';
 import {
   applicantConfirmationEmail,
   adminApplicationNotificationEmail,
+  type AdminApplicationEmailData,
 } from '@/libs/email-templates/application';
 import { createLogger } from '@/utils/logger';
 import { assertCanManageApplications, canManageApplications } from '@/utils/application-access';
@@ -33,6 +34,21 @@ async function sendAcceptanceInvite(
   });
   const result = await sendEmail({ to: application.email, ...template });
   if (!result.sent) logger.info('Acceptance invite not sent', { reason: result.reason });
+}
+
+/** Fire-and-forget team email; a template or send problem never fails the (saved) application. */
+function notifyTeamOfApplication(data: AdminApplicationEmailData): void {
+  try {
+    void sendEmail({
+      to: getAdminNotifyEmail(),
+      replyTo: data.email,
+      ...adminApplicationNotificationEmail(data),
+    }).catch((error: unknown) =>
+      logger.error('Failed to send admin application notification email', error instanceof Error ? error : undefined)
+    );
+  } catch (error: unknown) {
+    logger.error('Could not build the admin application email', error instanceof Error ? error : undefined);
+  }
 }
 
 export const applicationMutations = {
@@ -148,15 +164,7 @@ export const applicationMutations = {
           error instanceof Error ? error : undefined
         )
       );
-      void sendEmail({
-        to: getAdminNotifyEmail(),
-        ...adminApplicationNotificationEmail(emailData),
-      }).catch((error: unknown) =>
-        logger.error(
-          'Failed to send admin application notification email',
-          error instanceof Error ? error : undefined
-        )
-      );
+      notifyTeamOfApplication({ ...application, rallyTitle });
 
       return {
         success: true,

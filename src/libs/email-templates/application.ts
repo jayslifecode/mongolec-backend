@@ -1,4 +1,4 @@
-import { escapeHtml, renderEmailLayout } from './shared';
+import { adminUrl, escapeHtml, readableAnswer, renderButton, renderDetailsTable, renderEmailLayout } from './shared';
 
 export interface ApplicationEmailData {
   firstName: string;
@@ -30,21 +30,73 @@ export function applicantConfirmationEmail(data: ApplicationEmailData): EmailTem
   };
 }
 
-export function adminApplicationNotificationEmail(data: ApplicationEmailData): EmailTemplate {
-  const rallyTitle = escapeHtml(data.rallyTitle);
-  const fullName = escapeHtml(`${data.firstName} ${data.lastName}`);
-  const email = escapeHtml(data.email);
+/** What the team notification shows; the fields come straight from the saved application. */
+export interface AdminApplicationEmailData extends ApplicationEmailData {
+  id: string;
+  phone?: string | null;
+  country?: string | null;
+  city?: string | null;
+  isRider?: boolean | null;
+  hasValidPassport?: boolean | null;
+  hasMotorcycleLicense?: boolean | null;
+  isMedicalProfessional?: boolean | null;
+  medicalCertificationType?: string | null;
+  ridingExperience?: unknown;
+  motivation?: unknown;
+  travelExperience?: unknown;
+  howHeard?: string | null;
+  emergencyContactFirstName?: string | null;
+  emergencyContactLastName?: string | null;
+  emergencyContactPhone?: string | null;
+  emergencyContactRelationship?: string | null;
+}
+
+function yesNo(value: boolean | null | undefined): string {
+  if (value === true) return 'Yes';
+  if (value === false) return 'No';
+  return '';
+}
+
+function joinParts(...parts: Array<string | null | undefined>): string {
+  return parts.map(part => (part ?? '').trim()).filter(Boolean).join(' ');
+}
+
+export function adminApplicationNotificationEmail(data: AdminApplicationEmailData): EmailTemplate {
+  const fullName = `${data.firstName} ${data.lastName}`.trim();
+  const location = [data.city, data.country].map(part => (part ?? '').trim()).filter(Boolean).join(', ');
+  const medical = data.isMedicalProfessional
+    ? joinParts('Yes', data.medicalCertificationType ? `(${data.medicalCertificationType})` : '')
+    : yesNo(data.isMedicalProfessional);
+  const emergency = joinParts(
+    data.emergencyContactFirstName,
+    data.emergencyContactLastName,
+    data.emergencyContactRelationship ? `(${data.emergencyContactRelationship})` : '',
+    data.emergencyContactPhone ? `· ${data.emergencyContactPhone}` : ''
+  );
 
   return {
-    subject: `New rally application: ${data.rallyTitle}`,
+    subject: `New rally application: ${fullName} for ${data.rallyTitle}`,
     html: renderEmailLayout({
       preheading: `New application from ${fullName} for ${data.rallyTitle}`,
       bodyHtml: `
         <h1 style="font-size:20px;margin:0 0 16px;">New Rally Application</h1>
-        <p><strong>Rally:</strong> ${rallyTitle}</p>
-        <p><strong>Applicant:</strong> ${fullName}</p>
-        <p><strong>Email:</strong> ${email}</p>
-        <p style="margin-top:24px;">Review it in the admin dashboard.</p>
+        ${renderDetailsTable([
+          ['Rally', data.rallyTitle],
+          ['Applicant', fullName],
+          ['Email', data.email],
+          ['Phone', data.phone ?? ''],
+          ['From', location],
+          ['Joining as', data.isRider === false ? 'Supporter' : data.isRider ? 'Rider' : ''],
+          ['Valid passport', yesNo(data.hasValidPassport)],
+          ['Motorcycle licence', yesNo(data.hasMotorcycleLicense)],
+          ['Medical professional', medical],
+          ['Riding experience', readableAnswer(data.ridingExperience)],
+          ['Why they want to ride', readableAnswer(data.motivation)],
+          ['Travel experience', readableAnswer(data.travelExperience)],
+          ['Heard about us', data.howHeard ?? ''],
+          ['Emergency contact', emergency],
+        ])}
+        ${renderButton('Open the application', adminUrl(`/applications/${data.id}`))}
       `,
     }),
   };

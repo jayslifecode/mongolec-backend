@@ -5,6 +5,7 @@ import { getLocalizedContent } from '@/libs/localization';
 import { createLogger } from '@/utils/logger';
 import { authenticated, withPermission } from '@/graphql/decorators/auth';
 import { resolveActiveDiscount } from '@/libs/discounts';
+import { notifyTeamOfNewOrder } from '@/libs/merch-order-notifications';
 
 const VALID_ORDER_STATUSES = ['PENDING', 'CONFIRMED', 'SHIPPED', 'DELIVERED', 'CANCELLED'];
 const VALID_DELIVERY_METHODS = ['DELIVERY', 'PICKUP'];
@@ -141,6 +142,7 @@ export const createMerchOrder = async (
       });
     });
 
+    notifyTeamOfNewOrder(order);
     return order;
   } catch (error) {
     logger.error('createMerchOrder failed', error as Error);
