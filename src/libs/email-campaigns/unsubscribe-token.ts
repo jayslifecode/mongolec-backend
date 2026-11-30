@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'crypto';
+import { createLogger } from '@/utils/logger';
 
 const DEFAULT_PUBLIC_API_URL = 'https://api.mongolec.org';
 
@@ -7,9 +8,26 @@ export interface UnsubscribeSubject {
   email: string;
 }
 
+const KEY_DERIVATION_LABEL = 'unsubscribe-v1';
+const logger = createLogger('UNSUBSCRIBE_TOKEN');
+
+/**
+ * UNSUBSCRIBE_SECRET when set; otherwise a key derived from JWT_SECRET so the raw JWT secret is
+ * never used to sign links. Throws (never signs with an empty key) when neither exists.
+ */
+function signingKey(): string | Buffer {
+  const dedicated = process.env.UNSUBSCRIBE_SECRET;
+  if (dedicated) return dedicated;
+  const jwtSecret = process.env.JWT_SECRET;
+  if (!jwtSecret) {
+    logger.error('No signing secret configured for unsubscribe links (UNSUBSCRIBE_SECRET / JWT_SECRET)');
+    throw new Error('Unsubscribe signing secret is not configured');
+  }
+  return createHmac('sha256', jwtSecret).update(KEY_DERIVATION_LABEL).digest();
+}
+
 function sign(payload: string): string {
-  const secret = process.env.JWT_SECRET ?? '';
-  return createHmac('sha256', secret).update(payload).digest('base64url');
+  return createHmac('sha256', signingKey()).update(payload).digest('base64url');
 }
 
 /** base64url("tenantId:email") + "." + HMAC-SHA256 (keyed with JWT_SECRET). */

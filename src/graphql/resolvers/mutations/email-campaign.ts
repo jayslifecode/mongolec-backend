@@ -5,6 +5,9 @@ import { getTemplate } from '@/libs/resend-templates';
 import { resolveAudience } from '@/libs/email-campaigns/audience';
 import { resolveTenantScope } from '@/libs/email-campaigns/scope';
 import { startEmailCampaignInBackground } from '@/libs/email-campaigns/sender';
+import { claimForSending, STALE_SENDING_MS } from '@/libs/email-campaigns/claim';
+import { assertDailyAllowance, isValidEmail, sanitizeSubject, type TenantSendCount } from '@/libs/email-campaigns/limits';
+import { assertCampaignActionAllowed } from '@/libs/email-campaigns/rate-limits';
 import type { EmailAudienceFilter, EmailRecipient } from '@/libs/email-campaigns/types';
 import { campaignVisibility } from '../queries/email-campaign';
 
@@ -38,12 +41,13 @@ function buildRecipientRows(
   for (const person of audience) {
     if (!selected.has(person.email)) continue;
     matched.add(person.email);
+    const skipReason = !isValidEmail(person.email) ? 'Invalid address' : person.optedOut ? 'Unsubscribed' : null;
     rows.push({
       email: person.email,
       firstName: person.firstName,
       tenantId: person.tenantId,
-      status: person.optedOut ? 'SKIPPED' : 'PENDING',
-      error: person.optedOut ? 'Unsubscribed' : null,
+      status: skipReason ? 'SKIPPED' : 'PENDING',
+      error: skipReason,
     });
   }
   selected.forEach(email => {
@@ -53,10 +57,18 @@ function buildRecipientRows(
       firstName: null,
       tenantId: fallbackTenantId,
       status: 'SKIPPED',
-      error: 'Not in this audience',
+      error: isValidEmail(email) ? 'Not in this audience' : 'Invalid address',
     });
   });
   return rows;
+}
+
+/** How many emails each recipient organisation would receive from this campaign. */
+function plannedPerTenant(rows: RecipientRow[], audience: EmailRecipient[]): TenantSendCount[] {
+  const names = new Map(audience.map(person => [person.tenantId, person.tenantName]));
+  const counts = new Map<string, number>();
+  rows.filter(row => row.status === 'PENDING').forEach(row => counts.set(row.tenantId, (counts.get(row.tenantId) ?? 0) + 1));
+  return Array.from(counts, ([tenantId, count]) => ({ tenantId, tenantName: names.get(tenantId) ?? null, count }));
 }
 
 export const emailCampaignMutations = {
@@ -67,6 +79,7 @@ export const emailCampaignMutations = {
   ) => {
     assertPermission(context, PERMISSION);
     const user = context.user!;
+    assertCampaignActionAllowed(user.id);
 
     const selected = new Set(input.emails.map(email => email.trim().toLowerCase()).filter(Boolean));
     if (selected.size === 0) throw new ValidationError('Select at least one recipient.');
@@ -84,7 +97,7 @@ export const emailCampaignMutations = {
     if (!template.html.includes(UNSUBSCRIBE_VARIABLE)) {
       throw new ValidationError('The template must contain {{{UNSUBSCRIBE_LINK}}} so people can unsubscribe.');
     }
-    const subject = input.subject?.trim() || template.subject?.trim();
+    const subject = sanitizeSubject(input.subject || template.subject || '');
     if (!subject) throw new ValidationError('Add a subject: this template does not have one.');
 
     // The client's list is only a selection: re-resolve the audience and keep what is in it.
@@ -93,6 +106,8 @@ export const emailCampaignMutations = {
     if (!rows.some(row => row.status === 'PENDING')) {
       throw new ValidationError('None of the selected people can be emailed (not in this audience, or unsubscribed).');
     }
+
+    await assertDailyAllowance(context.prisma, plannedPerTenant(rows, audience.recipients));
 
     const campaign = await context.prisma.emailCampaign.create({
       data: {
@@ -116,28 +131,30 @@ export const emailCampaignMutations = {
 
   retryEmailCampaign: async (_: unknown, { id }: { id: string }, context: GraphQLContext) => {
     assertPermission(context, PERMISSION);
+    assertCampaignActionAllowed(context.user!.id);
     const campaign = await context.prisma.emailCampaign.findFirst({
       where: { id, ...campaignVisibility(context) },
     });
     if (!campaign) throw new NotFoundError('Email campaign');
-    if (campaign.status === 'SENDING') throw new ValidationError('This campaign is still sending.');
 
     const unsent = await context.prisma.emailCampaignRecipient.count({
       where: { campaignId: id, status: { in: ['PENDING', 'FAILED'] } },
     });
     if (unsent === 0) throw new ValidationError('There are no unsent emails to retry.');
 
+    if (campaign.status === 'SENDING' && Date.now() - campaign.lastProgressAt.getTime() <= STALE_SENDING_MS) {
+      throw new ValidationError('This campaign is still sending.');
+    }
+    // Atomic: of two concurrent retries only one claim matches, so only one runner starts.
+    if (!(await claimForSending(context.prisma, campaign))) {
+      throw new ValidationError('This campaign is already being retried.');
+    }
+
     await context.prisma.emailCampaignRecipient.updateMany({
       where: { campaignId: id, status: 'FAILED' },
       data: { status: 'PENDING', error: null },
     });
-    const updated = await context.prisma.emailCampaign.update({
-      where: { id },
-      data: { status: 'SENDING', completedAt: null, errorMessage: null },
-      include: { sentBy: true },
-    });
-
     startEmailCampaignInBackground(context.prisma, id);
-    return updated;
+    return context.prisma.emailCampaign.findFirst({ where: { id }, include: { sentBy: true } });
   },
 };

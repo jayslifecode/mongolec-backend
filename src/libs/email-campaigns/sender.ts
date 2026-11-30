@@ -7,6 +7,8 @@ import {
   type ResendTemplateDetail,
 } from '@/libs/resend-templates';
 import { createLogger } from '@/utils/logger';
+import { createHash } from 'crypto';
+import { isValidEmail, sanitizeRecipientName } from './limits';
 import { unsubscribeUrl } from './unsubscribe-token';
 
 const logger = createLogger('EMAIL_CAMPAIGN_SENDER');
@@ -16,7 +18,14 @@ type Prisma = GraphQLContext['prisma'];
 export const BATCH_SIZE = 100;
 /** Resend allows 10 requests a second; we stay at 5. */
 export const BATCH_DELAY_MS = 200;
-const ERROR_TEXT_LIMIT = 500;
+const HTTP_UNPROCESSABLE = 422;
+const GENERIC_ROW_ERROR = 'Email service error';
+const GENERIC_REJECTED_ERROR = 'Rejected by the email service';
+const STOPPED_MESSAGE =
+  'Sending stopped: the email sending limit or rate limit was reached. Unsent emails can be retried later.';
+const SAFE_MESSAGES = new Set(['The email template no longer exists in Resend.', 'Could not load templates from Resend.']);
+const UNEXPECTED_MESSAGE = 'Sending stopped because of an unexpected error. Unsent emails can be retried.';
+const TEMPLATE_GONE_MESSAGE = 'The email template no longer exists in Resend.';
 
 interface PendingRow {
   id: string;
@@ -33,11 +42,6 @@ function sleep(ms: number): Promise<void> {
   return ms > 0 ? new Promise(resolve => setTimeout(resolve, ms)) : Promise.resolve();
 }
 
-function describeError(error: unknown): string {
-  const text = error instanceof Error ? error.message : 'Unknown error';
-  return text.slice(0, ERROR_TEXT_LIMIT);
-}
-
 function chunk<T>(items: T[], size: number): T[][] {
   const chunks: T[][] = [];
   for (let index = 0; index < items.length; index += size) chunks.push(items.slice(index, index + size));
@@ -52,7 +56,7 @@ function buildItem(
 ): BatchEmailItem {
   const url = unsubscribeUrl(row.tenantId, row.email);
   const available: Record<string, string> = {
-    RECIPIENT_NAME: row.firstName || 'there',
+    RECIPIENT_NAME: sanitizeRecipientName(row.firstName),
     UNSUBSCRIBE_LINK: url,
   };
   const variables = Object.fromEntries(
@@ -69,6 +73,24 @@ function buildItem(
       'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
     },
   };
+}
+
+/** Idempotent per batch: the same rows in the same campaign always give the same key. */
+function idempotencyKey(campaignId: string, rows: PendingRow[]): string {
+  const digest = createHash('sha256').update(rows.map(row => row.id).join(',')).digest('hex');
+  return `${campaignId}:${digest.slice(0, 32)}`;
+}
+
+/** Marks malformed addresses SKIPPED so one bad address can never fail a whole batch. */
+async function skipInvalid(prisma: Prisma, rows: PendingRow[]): Promise<PendingRow[]> {
+  const invalid = rows.filter(row => !isValidEmail(row.email));
+  if (invalid.length > 0) {
+    await prisma.emailCampaignRecipient.updateMany({
+      where: { id: { in: invalid.map(row => row.id) } },
+      data: { status: 'SKIPPED', error: 'Invalid address' },
+    });
+  }
+  return rows.filter(row => isValidEmail(row.email));
 }
 
 /** Marks rows whose person unsubscribed since the campaign was created as SKIPPED. */
@@ -94,9 +116,10 @@ async function markBatch(
   result: Awaited<ReturnType<typeof sendBatch>>
 ): Promise<void> {
   if (result.ok === false) {
+    const error = result.status === HTTP_UNPROCESSABLE ? GENERIC_REJECTED_ERROR : GENERIC_ROW_ERROR;
     await prisma.emailCampaignRecipient.updateMany({
       where: { id: { in: batch.map(row => row.id) } },
-      data: { status: 'FAILED', error: result.error.slice(0, ERROR_TEXT_LIMIT) },
+      data: { status: 'FAILED', error },
     });
     return;
   }
@@ -108,10 +131,39 @@ async function markBatch(
         where: { id: row.id },
         data: resendId
           ? { status: 'SENT', resendId, sentAt: now, error: null }
-          : { status: 'FAILED', error: 'Resend returned no id for this email' },
+          : { status: 'FAILED', error: GENERIC_ROW_ERROR },
       });
     })
   );
+}
+
+/**
+ * Sends one batch. A 422 means some address or value was rejected and Resend refuses the whole
+ * call, so that batch is resent one email at a time: only the bad ones end up FAILED.
+ * Returns true when the run must stop (quota / rate limit).
+ */
+async function sendWithFallback(
+  prisma: Prisma,
+  campaignId: string,
+  batch: PendingRow[],
+  items: BatchEmailItem[],
+  delayMs: number
+): Promise<boolean> {
+  const result = await sendBatch(items, idempotencyKey(campaignId, batch));
+  if (result.ok === false && result.stop) return true;
+
+  if (result.ok === false && result.status === HTTP_UNPROCESSABLE && batch.length > 1) {
+    for (let index = 0; index < batch.length; index += 1) {
+      const single = await sendBatch([items[index]], `${campaignId}:${batch[index].id}`);
+      if (single.ok === false && single.stop) return true;
+      await markBatch(prisma, [batch[index]], single);
+      await sleep(delayMs);
+    }
+    return false;
+  }
+
+  await markBatch(prisma, batch, result);
+  return false;
 }
 
 async function finalize(prisma: Prisma, campaignId: string, errorMessage: string | null): Promise<void> {
@@ -157,14 +209,15 @@ export async function runEmailCampaign(
     if (!campaign) return;
 
     const template = await getTemplate(campaign.templateId);
-    if (!template) throw new Error('The email template no longer exists in Resend.');
+    if (!template) throw new Error(TEMPLATE_GONE_MESSAGE);
 
     const pending: PendingRow[] = await prisma.emailCampaignRecipient.findMany({
       where: { campaignId, status: 'PENDING' },
       orderBy: { id: 'asc' },
       select: { id: true, email: true, firstName: true, tenantId: true },
     });
-    const sendable = pending.length > 0 ? await skipOptedOut(prisma, pending) : [];
+    const valid = pending.length > 0 ? await skipInvalid(prisma, pending) : [];
+    const sendable = valid.length > 0 ? await skipOptedOut(prisma, valid) : [];
 
     const tenants = await prisma.tenant.findMany({
       where: { id: { in: Array.from(new Set(sendable.map(row => row.tenantId))) } },
@@ -178,18 +231,18 @@ export async function runEmailCampaign(
       const items = batch.map(row =>
         buildItem(row, campaign.subject, template, senderFor(brandForTenant({ slug: slugs.get(row.tenantId) })))
       );
-      const result = await sendBatch(items);
-      if (result.ok === false && result.stop) {
+      const shouldStop = await sendWithFallback(prisma, campaignId, batch, items, delayMs);
+      if (shouldStop) {
         // Nothing in this batch went out: leave it (and the rest) PENDING for a retry.
-        errorMessage = `Sending stopped: ${result.error}. Unsent emails can be retried later.`;
+        errorMessage = STOPPED_MESSAGE;
         break;
       }
-      await markBatch(prisma, batch, result);
+      await prisma.emailCampaign.updateMany({ where: { id: campaignId }, data: { lastProgressAt: new Date() } });
       if (index < batches.length - 1) await sleep(delayMs);
     }
   } catch (error: unknown) {
     logger.error('Email campaign run failed', error instanceof Error ? error : undefined, { campaignId });
-    errorMessage = describeError(error);
+    errorMessage = error instanceof Error && SAFE_MESSAGES.has(error.message) ? error.message : UNEXPECTED_MESSAGE;
   }
 
   try {

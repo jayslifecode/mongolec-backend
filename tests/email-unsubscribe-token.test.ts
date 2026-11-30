@@ -31,3 +31,34 @@ describe('unsubscribe token', () => {
     delete process.env.PUBLIC_API_URL;
   });
 });
+
+describe('unsubscribe token key', () => {
+  const originalJwt = process.env.JWT_SECRET;
+  afterEach(() => {
+    process.env.JWT_SECRET = originalJwt;
+    delete process.env.UNSUBSCRIBE_SECRET;
+  });
+
+  it('is not the raw JWT_SECRET: a token signed directly with it is rejected', () => {
+    const { createHmac } = require('crypto');
+    const payload = Buffer.from('t1:a@b.com').toString('base64url');
+    const naive = createHmac('sha256', process.env.JWT_SECRET).update(payload).digest('base64url');
+    expect(verifyUnsubscribeToken(`${payload}.${naive}`)).toBeNull();
+  });
+
+  it('uses UNSUBSCRIBE_SECRET when set, so tokens differ from the derived key', () => {
+    const derived = signUnsubscribeToken('t1', 'a@b.com');
+    process.env.UNSUBSCRIBE_SECRET = 'a-dedicated-unsubscribe-secret-value';
+    const dedicated = signUnsubscribeToken('t1', 'a@b.com');
+    expect(dedicated).not.toBe(derived);
+    expect(verifyUnsubscribeToken(dedicated)).not.toBeNull();
+    expect(verifyUnsubscribeToken(derived)).toBeNull();
+  });
+
+  it('throws instead of signing with an empty key when no secret exists', () => {
+    delete process.env.JWT_SECRET;
+    delete process.env.UNSUBSCRIBE_SECRET;
+    expect(() => signUnsubscribeToken('t1', 'a@b.com')).toThrow(/secret/i);
+    expect(() => verifyUnsubscribeToken('a.b')).toThrow(/secret/i);
+  });
+});

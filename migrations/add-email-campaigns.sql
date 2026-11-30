@@ -29,10 +29,14 @@ CREATE TABLE IF NOT EXISTS "email_campaigns" (
   "skippedCount" INTEGER NOT NULL DEFAULT 0,
   "sentById" TEXT NOT NULL,
   "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "lastProgressAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   "completedAt" TIMESTAMP(3),
   "errorMessage" TEXT,
   CONSTRAINT "email_campaigns_pkey" PRIMARY KEY ("id")
 );
+
+-- For databases that created the table before lastProgressAt existed.
+ALTER TABLE "email_campaigns" ADD COLUMN IF NOT EXISTS "lastProgressAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP;
 
 CREATE TABLE IF NOT EXISTS "email_campaign_recipients" (
   "id" TEXT NOT NULL,

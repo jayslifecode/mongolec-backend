@@ -60,7 +60,6 @@ jobs:
                 environment:
                   - RESEND_API_KEY=${RESEND_API_KEY}
                   - RESEND_TEMPLATES_API_KEY=${RESEND_TEMPLATES_API_KEY}
-                  - PUBLIC_API_URL=${PUBLIC_API_URL}
                   - ADMIN_NOTIFY_EMAIL=${ADMIN_NOTIFY_EMAIL}
                   - EMAIL_FROM_ADDRESS=${EMAIL_FROM_ADDRESS}
             YAML

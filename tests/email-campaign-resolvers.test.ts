@@ -16,6 +16,7 @@ jest.mock('@/libs/email-campaigns/sender', () => ({
 
 import { emailCampaignQueries } from '@/graphql/resolvers/queries/email-campaign';
 import { emailCampaignMutations } from '@/graphql/resolvers/mutations/email-campaign';
+import { resetRateLimiters } from '@/libs/email-campaigns/rate-limits';
 
 const GOOD_TEMPLATE = {
   id: 'tpl', name: 'Spring', subject: 'Hi', html: '<a href="{{{UNSUBSCRIBE_LINK}}}">x</a>',
@@ -37,7 +38,10 @@ function buildContext(user: unknown, people = [{ email: 'a@x.com', firstName: 'A
     emailCampaign: {
       create: jest.fn(async (args: any) => ({ id: 'c1', ...args.data })),
       findMany: jest.fn(async () => []),
-      findFirst: jest.fn(async () => ({ id: 'c1', status: 'PARTIAL', tenantId: 'rfr' })),
+      findFirst: jest.fn(async () => ({
+        id: 'c1', status: 'PARTIAL', tenantId: 'rfr', lastProgressAt: new Date(Date.now() - 3600_000),
+      })),
+      updateMany: jest.fn(async () => ({ count: 1 })),
       update: jest.fn(async (args: any) => ({ id: 'c1', ...args.data })),
       count: jest.fn(async () => 0),
     },
@@ -52,6 +56,7 @@ function buildContext(user: unknown, people = [{ email: 'a@x.com', firstName: 'A
 const filter = { audience: 'NEWSLETTER' };
 
 beforeEach(() => {
+  resetRateLimiters();
   mockState.template = { ...GOOD_TEMPLATE };
   mockState.published = [{ id: 'tpl', name: 'Spring', status: 'published' }];
   mockState.started = [];
@@ -217,13 +222,15 @@ describe('retryEmailCampaign', () => {
       where: { campaignId: 'c1', status: 'FAILED' },
       data: { status: 'PENDING' },
     });
-    expect(context.prisma.emailCampaign.update.mock.calls[0][0].data.status).toBe('SENDING');
+    expect(context.prisma.emailCampaign.updateMany.mock.calls[0][0].data.status).toBe('SENDING');
     expect(mockState.started).toEqual(['c1']);
   });
 
   it('refuses while sending, when nothing is unsent, and for other tenants campaigns', async () => {
     const sending = buildContext(userFor(['admin']));
-    sending.prisma.emailCampaign.findFirst = jest.fn(async () => ({ id: 'c1', status: 'SENDING' }));
+    sending.prisma.emailCampaign.findFirst = jest.fn(async () => ({
+      id: 'c1', status: 'SENDING', lastProgressAt: new Date(),
+    }));
     await expect(emailCampaignMutations.retryEmailCampaign(null, { id: 'c1' }, sending)).rejects.toThrow(/still sending/);
 
     const done = buildContext(userFor(['admin']));
@@ -234,5 +241,91 @@ describe('retryEmailCampaign', () => {
     other.prisma.emailCampaign.findFirst = jest.fn(async () => null);
     await expect(emailCampaignMutations.retryEmailCampaign(null, { id: 'c9' }, other)).rejects.toThrow(/not found/);
     expect(other.prisma.emailCampaign.findFirst.mock.calls[0][0].where).toEqual({ id: 'c9', tenantId: 'rfr' });
+  });
+
+  it('two concurrent retries start exactly one runner (the claim matches one row)', async () => {
+    const context = buildContext(userFor(['admin']));
+    let free = 1;
+    context.prisma.emailCampaign.updateMany = jest.fn(async () => ({ count: free-- > 0 ? 1 : 0 }));
+    const results = await Promise.allSettled([
+      emailCampaignMutations.retryEmailCampaign(null, { id: 'c1' }, context),
+      emailCampaignMutations.retryEmailCampaign(null, { id: 'c1' }, context),
+    ]);
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    expect(mockState.started).toEqual(['c1']);
+    const rejected = results.find(r => r.status === 'rejected') as PromiseRejectedResult;
+    expect(String(rejected.reason.message)).toMatch(/already/i);
+  });
+
+  it('takes over a campaign stuck in SENDING for more than 10 minutes', async () => {
+    const context = buildContext(userFor(['admin']));
+    context.prisma.emailCampaign.findFirst = jest.fn(async () => ({
+      id: 'c1', status: 'SENDING', lastProgressAt: new Date(Date.now() - 11 * 60_000),
+    }));
+    await emailCampaignMutations.retryEmailCampaign(null, { id: 'c1' }, context);
+    expect(mockState.started).toEqual(['c1']);
+  });
+});
+
+describe('hardening', () => {
+  const input = (emails: string[], extra: Record<string, unknown> = {}) => ({
+    input: { templateId: 'tpl', filter, emails, ...extra },
+  }) as any;
+
+  it('strips CR/LF from the subject and caps it at 200 characters', async () => {
+    const context = buildContext(userFor(['admin']));
+    await emailCampaignMutations.sendEmailCampaign(null, input(['a@x.com'], { subject: `Hi\r\nBcc: e@x.com${'s'.repeat(300)}` }), context);
+    const subject = context.prisma.emailCampaign.create.mock.calls[0][0].data.subject;
+    expect(subject).not.toMatch(/[\r\n]/);
+    expect(subject).toHaveLength(200);
+  });
+
+  it('records invalid addresses as SKIPPED "Invalid address"', async () => {
+    const context = buildContext(userFor(['admin']), [
+      { email: 'a@x.com', firstName: null, lastName: null, tenantId: 'rfr' },
+      { email: 'broken@', firstName: null, lastName: null, tenantId: 'rfr' },
+    ]);
+    await emailCampaignMutations.sendEmailCampaign(null, input(['a@x.com', 'broken@', 'junk']), context);
+    const rows = context.prisma.emailCampaign.create.mock.calls[0][0].data.recipients.createMany.data;
+    const byEmail = Object.fromEntries(rows.map((r: any) => [r.email, r]));
+    expect(byEmail['broken@']).toMatchObject({ status: 'SKIPPED', error: 'Invalid address' });
+    expect(byEmail['junk']).toMatchObject({ status: 'SKIPPED', error: 'Invalid address' });
+  });
+
+  it('enforces the per-tenant daily cap and names the remaining allowance', async () => {
+    const context = buildContext(userFor(['admin']));
+    context.prisma.emailCampaignRecipient.count = jest.fn(async () => 300);
+    await expect(
+      emailCampaignMutations.sendEmailCampaign(null, input(['a@x.com']), context)
+    ).rejects.toThrow(/0 more today/);
+    expect(context.prisma.emailCampaign.create).not.toHaveBeenCalled();
+    context.prisma.emailCampaignRecipient.count = jest.fn(async () => 299);
+    await expect(emailCampaignMutations.sendEmailCampaign(null, input(['a@x.com']), context)).resolves.toBeDefined();
+  });
+
+  it('checks the cap per recipient tenant for all-tenant campaigns', async () => {
+    const context = buildContext(userFor(['super_admin'], 'mec'), [
+      { email: 'a@x.com', firstName: null, lastName: null, tenantId: 'rfr' },
+      { email: 'b@x.com', firstName: null, lastName: null, tenantId: 'mec' },
+    ]);
+    context.prisma.emailCampaignRecipient.count = jest.fn(async ({ where }: any) => (where.tenantId === 'mec' ? 300 : 0));
+    await expect(
+      emailCampaignMutations.sendEmailCampaign(
+        null,
+        input(['a@x.com', 'b@x.com'], { filter: { ...filter, allTenants: true } }),
+        context
+      )
+    ).rejects.toThrow(/more today/);
+  });
+
+  it('limits send and retry to 10 per user per hour (shared), other users unaffected', async () => {
+    const context = buildContext(userFor(['admin']));
+    for (let i = 0; i < 10; i += 1) {
+      await emailCampaignMutations.sendEmailCampaign(null, input(['a@x.com']), context);
+    }
+    await expect(emailCampaignMutations.sendEmailCampaign(null, input(['a@x.com']), context)).rejects.toThrow(/too many/i);
+    await expect(emailCampaignMutations.retryEmailCampaign(null, { id: 'c1' }, context)).rejects.toThrow(/too many/i);
+    const other = buildContext({ ...userFor(['admin']), id: 'u2' });
+    await expect(emailCampaignMutations.sendEmailCampaign(null, input(['a@x.com']), other)).resolves.toBeDefined();
   });
 });

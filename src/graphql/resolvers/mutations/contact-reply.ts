@@ -1,3 +1,4 @@
+import { createLogger } from '@/utils/logger';
 import { assertPermission } from '@/utils/permissions';
 import type { GraphQLContext } from '@/types';
 import { AppError, ErrorType } from '@/types';
@@ -5,9 +6,13 @@ import { NotFoundError, ValidationError } from '@/utils/errors';
 import { brandForTenant, getAdminNotifyEmail, sendEmail } from '@/libs/email';
 import { contactReplyEmail } from '@/libs/email-templates/contact-reply';
 import { isSuperAdmin } from '@/libs/email-campaigns/scope';
+import { assertContactReplyAllowed } from '@/libs/email-campaigns/rate-limits';
 
+const logger = createLogger('CONTACT_REPLY');
 const MAX_SUBJECT_LENGTH = 200;
 const MAX_BODY_LENGTH = 10000;
+const MAX_REPLIES_PER_MESSAGE = 5;
+const DOUBLE_SUBMIT_WINDOW_MS = 2 * 60 * 1000;
 
 export const contactReplyMutations = {
   replyToContactMessage: async (
@@ -29,6 +34,21 @@ export const contactReplyMutations = {
     });
     if (!message) throw new NotFoundError('Contact message');
 
+    assertContactReplyAllowed(user.id);
+    const replyCount = await context.prisma.contactMessageReply.count({ where: { messageId: message.id } });
+    if (replyCount >= MAX_REPLIES_PER_MESSAGE) {
+      throw new ValidationError(`A message can have at most ${MAX_REPLIES_PER_MESSAGE} replies.`);
+    }
+    const duplicate = await context.prisma.contactMessageReply.findFirst({
+      where: {
+        messageId: message.id,
+        body: cleanBody,
+        createdAt: { gte: new Date(Date.now() - DOUBLE_SUBMIT_WINDOW_MS) },
+      },
+      select: { id: true },
+    });
+    if (duplicate) throw new ValidationError('This exact reply was already sent a moment ago.');
+
     const email = contactReplyEmail({
       subject: cleanSubject,
       body: cleanBody,
@@ -48,8 +68,9 @@ export const contactReplyMutations = {
       brand: brandForTenant(message.tenant),
     });
     if (!result.sent) {
+      logger.error('Contact reply send failed', undefined, { messageId: message.id, reason: result.reason });
       throw new AppError(
-        `The reply could not be sent (${result.reason ?? 'unknown error'}). Nothing was saved; please try again.`,
+        'The reply could not be sent because of an email service error. Nothing was saved; please try again.',
         ErrorType.INTERNAL_ERROR,
         502
       );

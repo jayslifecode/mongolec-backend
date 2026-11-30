@@ -36,7 +36,14 @@ export interface BatchEmailItem {
 
 export type BatchSendResult =
   | { ok: true; ids: string[] }
-  | { ok: false; error: string; /** Daily quota or rate limit: stop the run, keep the rest pending. */ stop: boolean };
+  | {
+      ok: false;
+      error: string;
+      /** Daily quota or rate limit: stop the run, keep the rest pending. */
+      stop: boolean;
+      /** HTTP status of the failed call, when there was a response. */
+      status?: number;
+    };
 
 interface RawTemplateListItem {
   id: string;
@@ -77,16 +84,19 @@ async function readError(response: Response): Promise<string> {
 
 async function getJson<T>(path: string): Promise<T | null> {
   const apiKey = templatesApiKey();
-  if (!apiKey) throw new Error('Email templates are not configured (RESEND_TEMPLATES_API_KEY is not set).');
+  if (!apiKey) {
+    logger.error('Resend templates key missing: set RESEND_TEMPLATES_API_KEY (or RESEND_API_KEY)');
+    throw new Error('Could not load templates from Resend.');
+  }
 
   const response = await fetch(`${RESEND_BASE_URL}${path}`, {
     headers: { Authorization: `Bearer ${apiKey}` },
   });
   if (response.status === HTTP_NOT_FOUND) return null;
   if (!response.ok) {
-    const message = await readError(response);
-    logger.error('Resend templates request failed', undefined, { path, status: response.status });
-    throw new Error(`Could not load email templates from Resend: ${message}`);
+    const detail = await readError(response);
+    logger.error('Resend templates request failed', undefined, { path, status: response.status, detail });
+    throw new Error('Could not load templates from Resend.');
   }
   return (await response.json()) as T;
 }
@@ -159,7 +169,7 @@ export async function sendBatch(items: BatchEmailItem[], idempotencyKey?: string
     if (!response.ok) {
       const error = await readError(response);
       logger.error('Resend batch send failed', undefined, { status: response.status, error });
-      return { ok: false, error, stop: response.status === HTTP_RATE_LIMITED };
+      return { ok: false, error, stop: response.status === HTTP_RATE_LIMITED, status: response.status };
     }
 
     const body = (await response.json()) as { data?: Array<{ id: string }> };

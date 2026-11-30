@@ -12,6 +12,7 @@ jest.mock('@/libs/email', () => ({
   getAdminNotifyEmail: () => 'info@mongolec.org',
 }));
 
+import { resetRateLimiters } from '@/libs/email-campaigns/rate-limits';
 import { contactReplyMutations } from '@/graphql/resolvers/mutations/contact-reply';
 
 function buildContext(roles = ['admin'], permissions = ['content:update']) {
@@ -25,7 +26,11 @@ function buildContext(roles = ['admin'], permissions = ['content:update']) {
       findFirst: jest.fn(async () => message),
       update: jest.fn(async (args: any) => ({ ...message, ...args.data })),
     },
-    contactMessageReply: { create: jest.fn(async () => ({})) },
+    contactMessageReply: {
+      create: jest.fn(async () => ({})),
+      count: jest.fn(async () => 0),
+      findFirst: jest.fn(async () => null),
+    },
   };
   return { prisma, user: { id: 'u1', email: 'u@x', tenantId: 'mec-id', roles, permissions } } as any;
 }
@@ -34,6 +39,7 @@ const reply = (context: any) =>
   contactReplyMutations.replyToContactMessage(null, { id: 'm1', subject: 'Re: Hello', body: 'Thanks\n<b>bold</b>' }, context);
 
 beforeEach(() => {
+  resetRateLimiters();
   mockEmail.result = { sent: true, id: 'resend-1' };
   mockEmail.calls = [];
 });
@@ -80,6 +86,7 @@ describe('replyToContactMessage', () => {
     mockEmail.result = { sent: false, reason: 'Resend API error: 500' };
     const context = buildContext();
     await expect(reply(context)).rejects.toThrow(/could not be sent/);
+    await expect(reply(context)).rejects.not.toThrow(/Resend|500/);
     expect(context.prisma.contactMessageReply.create).not.toHaveBeenCalled();
     expect(context.prisma.contactMessage.update).not.toHaveBeenCalled();
   });
@@ -91,5 +98,30 @@ describe('replyToContactMessage', () => {
     ).rejects.toThrow(/subject and a message/);
     context.prisma.contactMessage.findFirst = jest.fn(async () => null);
     await expect(reply(context)).rejects.toThrow(/not found/);
+  });
+});
+
+describe('reply abuse limits', () => {
+  it('allows at most 5 replies per message', async () => {
+    const context = buildContext();
+    context.prisma.contactMessageReply.count = jest.fn(async () => 5);
+    await expect(reply(context)).rejects.toThrow(/at most 5 replies/);
+    expect(mockEmail.calls).toHaveLength(0);
+  });
+
+  it('rejects an identical body sent to the same message within 2 minutes', async () => {
+    const context = buildContext();
+    context.prisma.contactMessageReply.findFirst = jest.fn(async () => ({ id: 'r0' }));
+    await expect(reply(context)).rejects.toThrow(/already sent/i);
+    const where = context.prisma.contactMessageReply.findFirst.mock.calls[0][0].where;
+    expect(where).toMatchObject({ messageId: 'm1', body: 'Thanks\n<b>bold</b>' });
+    expect(where.createdAt.gte).toBeInstanceOf(Date);
+    expect(mockEmail.calls).toHaveLength(0);
+  });
+
+  it('limits a user to 30 replies an hour', async () => {
+    const context = buildContext();
+    for (let i = 0; i < 30; i += 1) await reply(context);
+    await expect(reply(context)).rejects.toThrow(/too many/i);
   });
 });

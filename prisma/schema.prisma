@@ -1612,6 +1612,8 @@ model EmailCampaign {
   sentById       String
   sentBy         User                @relation(fields: [sentById], references: [id])
   createdAt      DateTime            @default(now())
+  /// Bumped after every batch; a SENDING campaign with an old value was orphaned by a restart.
+  lastProgressAt DateTime            @default(now())
   completedAt    DateTime?
   errorMessage   String?
   recipients     EmailCampaignRecipient[]

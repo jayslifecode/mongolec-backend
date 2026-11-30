@@ -15,6 +15,7 @@ import { typeDefs } from '@/graphql/schema';
 import { resolvers } from '@/graphql/resolvers';
 import { qpayCallbackRouter } from '@/routes/qpay-callback';
 import { emailUnsubscribeRouter } from '@/routes/email-unsubscribe';
+import { resumeInterruptedCampaigns } from '@/libs/email-campaigns/claim';
 import { GraphQLContext } from '@/types';
 import { prisma, databaseClient } from '@/database/prisma';
 import { redisClient } from '@/database/redis';
@@ -434,6 +435,9 @@ graphql_operations_total 0
           resolve();
         });
       });
+
+      // A deploy recreates the container mid-send: continue any campaign it left in SENDING.
+      void resumeInterruptedCampaigns(prisma);
 
       logger.info(`🚀 GraphQL Server ready at http://${config.host}:${config.port}/graphql`);
       logger.info(`📊 Health check available at http://${config.host}:${config.port}/health`);

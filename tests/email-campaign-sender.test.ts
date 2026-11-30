@@ -3,15 +3,18 @@ import * as resend from '@/libs/resend-templates';
 
 const mockState: {
   template: resend.ResendTemplateDetail | null;
-  send: (items: resend.BatchEmailItem[]) => Promise<resend.BatchSendResult>;
+  keys: Array<string | undefined>;
+  send: (items: resend.BatchEmailItem[], key?: string) => Promise<resend.BatchSendResult>;
 } = {
   template: null,
+  keys: [],
   send: async () => ({ ok: true, ids: [] }),
 };
 
 jest.mock('@/libs/resend-templates', () => ({
   getTemplate: async () => mockState.template,
-  sendBatch: async (items: unknown[]) => mockState.send(items as resend.BatchEmailItem[]),
+  sendBatch: async (items: unknown[], key?: string) =>
+    mockState.send(items as resend.BatchEmailItem[], key),
 }));
 
 const DEFAULT_TEMPLATE: resend.ResendTemplateDetail = {
@@ -20,19 +23,22 @@ const DEFAULT_TEMPLATE: resend.ResendTemplateDetail = {
 
 type Row = { id: string; email: string; firstName: string | null; tenantId: string; status: string };
 
-function build(count: number, optedOut: string[] = []) {
+function build(count: number, optedOut: string[] = [], overrides: Partial<Row>[] = []) {
   const rows: Row[] = Array.from({ length: count }, (_, i) => ({
     id: `r${String(i).padStart(4, '0')}`,
     email: `p${i}@x.com`,
     firstName: i === 0 ? 'Ann' : null,
     tenantId: i % 2 === 0 ? 'rfr' : 'mec',
     status: 'PENDING',
+    ...overrides[i],
   }));
   const campaignUpdate = jest.fn(async (args: any) => args);
+  const progressUpdate = jest.fn(async () => ({ count: 1 }));
   const prisma = {
     emailCampaign: {
       findUnique: async () => ({ id: 'c1', templateId: 'tpl', subject: 'Hello' }),
       update: campaignUpdate,
+      updateMany: progressUpdate,
     },
     emailCampaignRecipient: {
       findMany: async () => rows.filter(r => r.status === 'PENDING'),
@@ -55,14 +61,16 @@ function build(count: number, optedOut: string[] = []) {
       findMany: async () => [{ id: 'rfr', slug: 'rally-for-rangers' }, { id: 'mec', slug: 'mec' }],
     },
   };
-  return { rows, prisma, campaignUpdate };
+  return { rows, prisma, campaignUpdate, progressUpdate };
 }
 
 function mockSend(impl: (items: resend.BatchEmailItem[], call: number) => resend.BatchSendResult) {
   let call = 0;
   const calls: resend.BatchEmailItem[][] = [];
-  mockState.send = async items => {
+  mockState.keys = [];
+  mockState.send = async (items, key) => {
     calls.push(items);
+    mockState.keys.push(key);
     call += 1;
     return impl(items, call);
   };
@@ -127,7 +135,8 @@ describe('runEmailCampaign', () => {
     const data = campaignUpdate.mock.calls[0][0].data;
     expect(data.status).toBe('PARTIAL');
     expect(data.sentCount).toBe(100);
-    expect(data.errorMessage).toContain('Daily quota exceeded');
+    expect(data.errorMessage).toMatch(/sending limit/i);
+    expect(data.errorMessage).not.toContain('Daily quota exceeded');
     expect(rows.filter(r => r.status === 'PENDING')).toHaveLength(150);
     expect(rows.filter(r => r.status === 'FAILED')).toHaveLength(0);
   });
@@ -163,5 +172,77 @@ describe('runEmailCampaign', () => {
     mockSend(ok);
     await expect(runEmailCampaign(prisma as any, 'c1', { delayMs: 0 })).resolves.toBeUndefined();
     expect(campaignUpdate.mock.calls[0][0].data.errorMessage).toContain('no longer exists');
+  });
+
+  it('passes a stable Idempotency-Key per batch, different for other batches and campaigns', async () => {
+    const first = build(150);
+    mockSend(ok);
+    await runEmailCampaign(first.prisma as any, 'c1', { delayMs: 0 });
+    const [k1, k2] = mockState.keys;
+    expect(k1).toBeTruthy();
+    expect(k1).not.toBe(k2);
+    expect(String(k1).length).toBeLessThanOrEqual(256);
+
+    const again = build(150);
+    mockSend(ok);
+    await runEmailCampaign(again.prisma as any, 'c1', { delayMs: 0 });
+    expect(mockState.keys).toEqual([k1, k2]);
+
+    const other = build(150);
+    other.prisma.emailCampaign.findUnique = async () => ({ id: 'c2', templateId: 'tpl', subject: 'Hello' }) as never;
+    mockSend(ok);
+    await runEmailCampaign(other.prisma as any, 'c2', { delayMs: 0 });
+    expect(mockState.keys[0]).not.toBe(k1);
+  });
+
+  it('escapes, trims and caps RECIPIENT_NAME', async () => {
+    const { prisma } = build(3, [], [
+      { firstName: '<b>Ann</b>' },
+      { firstName: 'x'.repeat(90) },
+      { firstName: '\u0001  ' },
+    ]);
+    const calls = mockSend(ok);
+    await runEmailCampaign(prisma as any, 'c1', { delayMs: 0 });
+    const names = calls[0].map(item => item.template.variables.RECIPIENT_NAME);
+    expect(names).toEqual(['&lt;b&gt;Ann&lt;/b&gt;', 'x'.repeat(50), 'there']);
+  });
+
+  it('marks invalid addresses SKIPPED without sending them', async () => {
+    const { prisma, rows } = build(3, [], [{ email: 'not-an-email' }, { email: `${'a'.repeat(250)}@x.com` }]);
+    const calls = mockSend(ok);
+    await runEmailCampaign(prisma as any, 'c1', { delayMs: 0 });
+    expect(calls[0]).toHaveLength(1);
+    expect(rows.slice(0, 2).map(r => r.status)).toEqual(['SKIPPED', 'SKIPPED']);
+    expect((rows[0] as Row & { error?: string }).error).toBe('Invalid address');
+  });
+
+  it('retries a 422 batch one email at a time so only the bad one FAILS', async () => {
+    const { prisma, rows, campaignUpdate } = build(3);
+    const calls = mockSend((items, call) => {
+      if (call === 1) return { ok: false, error: 'Invalid `to` field', stop: false, status: 422 };
+      return items[0].to[0] === 'p1@x.com'
+        ? { ok: false, error: 'Invalid `to` field', stop: false, status: 422 }
+        : { ok: true, ids: ['single'] };
+    });
+    await runEmailCampaign(prisma as any, 'c1', { delayMs: 0 });
+    expect(calls.map(c => c.length)).toEqual([3, 1, 1, 1]);
+    expect(rows.map(r => r.status)).toEqual(['SENT', 'FAILED', 'SENT']);
+    expect(campaignUpdate.mock.calls[0][0].data).toMatchObject({ status: 'PARTIAL', sentCount: 2, failedCount: 1 });
+    expect(mockState.keys[1]).not.toBe(mockState.keys[2]);
+  });
+
+  it('stores generic row errors, never the raw Resend message', async () => {
+    const { prisma, rows } = build(1);
+    mockSend(() => ({ ok: false, error: 'secret detail about template abc', stop: false, status: 500 }));
+    await runEmailCampaign(prisma as any, 'c1', { delayMs: 0 });
+    expect((rows[0] as Row & { error?: string }).error).toBe('Email service error');
+  });
+
+  it('records progress (lastProgressAt) after every batch', async () => {
+    const { prisma, progressUpdate } = build(250);
+    mockSend(ok);
+    await runEmailCampaign(prisma as any, 'c1', { delayMs: 0 });
+    expect(progressUpdate).toHaveBeenCalledTimes(3);
+    expect(progressUpdate.mock.calls[0][0].data.lastProgressAt).toBeInstanceOf(Date);
   });
 });

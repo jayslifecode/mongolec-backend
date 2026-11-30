@@ -3,6 +3,7 @@ import { prisma } from '@/database/prisma';
 import { brandForTenant } from '@/libs/email';
 import { escapeHtml } from '@/libs/email-templates/shared';
 import { verifyUnsubscribeToken } from '@/libs/email-campaigns/unsubscribe-token';
+import { rateLimit } from '@/middleware/rateLimit.middleware';
 import { createLogger } from '@/utils/logger';
 
 const logger = createLogger('EMAIL_UNSUBSCRIBE');
@@ -38,10 +39,23 @@ function tokenFrom(req: Request): string {
   return fromQuery || fromBody;
 }
 
+/** Verifies a token; 'error' when the server has no signing secret (already logged). */
+function safeVerify(token: string): ReturnType<typeof verifyUnsubscribeToken> | 'error' {
+  try {
+    return verifyUnsubscribeToken(token);
+  } catch {
+    return 'error';
+  }
+}
+
 /** GET only shows a confirmation button (link scanners open GET links); nothing changes. */
 function showConfirmation(req: Request, res: Response): void {
   const token = tokenFrom(req);
-  const subject = verifyUnsubscribeToken(token);
+  const subject = safeVerify(token);
+  if (subject === 'error') {
+    page(res, 500, BRAND_NAMES.rally, 'Something went wrong', '<p>We could not process this link just now. Please try again later.</p>');
+    return;
+  }
   if (!subject) {
     page(res, 400, BRAND_NAMES.rally, 'Invalid link', '<p>This unsubscribe link is not valid. Please use the link from the latest email.</p>');
     return;
@@ -61,7 +75,11 @@ function showConfirmation(req: Request, res: Response): void {
 
 /** POST (the page's form, or an RFC 8058 one-click request) records the opt-out. */
 async function applyUnsubscribe(req: Request, res: Response): Promise<void> {
-  const subject = verifyUnsubscribeToken(tokenFrom(req));
+  const subject = safeVerify(tokenFrom(req));
+  if (subject === 'error') {
+    page(res, 500, BRAND_NAMES.rally, 'Something went wrong', '<p>We could not unsubscribe you just now. Please try again later.</p>');
+    return;
+  }
   if (!subject) {
     page(res, 400, BRAND_NAMES.rally, 'Invalid link', '<p>This unsubscribe link is not valid. Please use the link from the latest email.</p>');
     return;
@@ -86,7 +104,13 @@ async function applyUnsubscribe(req: Request, res: Response): Promise<void> {
   }
 }
 
+const WINDOW_MS = 15 * 60 * 1000;
+const MAX_REQUESTS_PER_WINDOW = 30;
+
 export const emailUnsubscribeRouter = Router();
+emailUnsubscribeRouter.use(
+  rateLimit({ windowMs: WINDOW_MS, maxRequests: MAX_REQUESTS_PER_WINDOW, keyPrefix: 'email-unsubscribe' })
+);
 emailUnsubscribeRouter.get('/unsubscribe', showConfirmation);
 emailUnsubscribeRouter.post('/unsubscribe', (req, res) => {
   applyUnsubscribe(req, res).catch((error: unknown) =>

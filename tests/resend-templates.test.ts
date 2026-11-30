@@ -46,9 +46,11 @@ describe('resend templates client', () => {
     expect((spy.mock.calls[0][1] as RequestInit).headers).toMatchObject({ Authorization: 'Bearer send-key' });
   });
 
-  it('throws a readable error when Resend refuses the key', async () => {
+  it('throws a generic client-safe error when Resend refuses the key', async () => {
     mockFetch({ status: 401, body: { name: 'restricted_api_key', message: 'This API key is restricted' } });
-    await expect(listPublishedTemplates()).rejects.toThrow('This API key is restricted');
+    const error = await listPublishedTemplates().catch((e: Error) => e);
+    expect((error as Error).message).toBe('Could not load templates from Resend.');
+    expect((error as Error).message).not.toMatch(/restricted/);
   });
 
   it('reads a template with its variable keys, and returns null on 404', async () => {
@@ -71,9 +73,16 @@ describe('resend templates client', () => {
 
   it('sendBatch flags 429 as stop and other errors as not stop', async () => {
     mockFetch({ status: 429, body: { name: 'daily_quota_exceeded', message: 'Daily quota hit' } });
-    expect(await sendBatch([])).toEqual({ ok: false, error: 'Daily quota hit', stop: true });
+    expect(await sendBatch([])).toEqual({ ok: false, error: 'Daily quota hit', stop: true, status: 429 });
     mockFetch({ status: 422, body: { message: 'bad variable' } });
-    expect(await sendBatch([])).toEqual({ ok: false, error: 'bad variable', stop: false });
+    expect(await sendBatch([])).toEqual({ ok: false, error: 'bad variable', stop: false, status: 422 });
+  });
+
+  it('does not name env vars when no key is configured', async () => {
+    delete process.env.RESEND_TEMPLATES_API_KEY;
+    delete process.env.RESEND_API_KEY;
+    const error = await listPublishedTemplates().catch((e: Error) => e);
+    expect((error as Error).message).not.toMatch(/RESEND_/);
   });
 
   it('sendBatch never throws on network failure', async () => {

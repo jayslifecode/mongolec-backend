@@ -73,10 +73,31 @@ describe('email unsubscribe route', () => {
     expect(mockPrisma.emailOptOut.upsert).not.toHaveBeenCalled();
   });
 
+  it('returns a 500 page (not a crash) when no signing secret is configured', async () => {
+    const original = process.env.JWT_SECRET;
+    delete process.env.JWT_SECRET;
+    delete process.env.UNSUBSCRIBE_SECRET;
+    const res = await request(app()).get('/email/unsubscribe?t=a.b');
+    process.env.JWT_SECRET = original;
+    expect(res.status).toBe(500);
+  });
+
   it('escapes the email shown on the page', async () => {
     const token = signUnsubscribeToken('t1', '<b>x</b>@x.com');
     const res = await request(app()).get(`/email/unsubscribe?t=${token}`);
     expect(res.text).not.toContain('<b>x</b>');
     expect(res.text).toContain('&lt;b&gt;');
+  });
+});
+
+describe('email unsubscribe route rate limiting', () => {
+  it('answers 429 once one IP exceeds the per-window limit', async () => {
+    const token = signUnsubscribeToken('t1', 'rl@x.com');
+    const server = app();
+    let last = 200;
+    for (let i = 0; i < 40 && last !== 429; i += 1) {
+      last = (await request(server).get(`/email/unsubscribe?t=${token}`)).status;
+    }
+    expect(last).toBe(429);
   });
 });
