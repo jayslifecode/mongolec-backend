@@ -41,6 +41,17 @@ describe('shared email helpers', () => {
     expect(mec).not.toContain('rallyforrangers.org');
   });
 
+  it('shows each brand\'s hosted logo with alt text, and the office in the footer', () => {
+    const rally = renderEmailLayout({ preheading: 'x', bodyHtml: '<p>x</p>' });
+    const mec = renderEmailLayout({ preheading: 'x', bodyHtml: '<p>x</p>', brand: 'mec' });
+    expect(rally).toContain('src="https://rallyforrangers.org/rally-for-rangers-logo-320.png"');
+    expect(rally).toContain('alt="Rally for Rangers"');
+    expect(mec).toContain('src="https://merch.mongolec.org/brand/mec-logo-en-white.png"');
+    expect(mec).toContain('alt="Mongol Ecology Center"');
+    expect(rally).toContain('Ulaanbaatar, Mongolia');
+    expect(mec).toContain('info@mongolec.org');
+  });
+
   it('turns stored form answers (strings, {description} objects, lists) into readable text', () => {
     expect(readableAnswer('  Loves the steppe ')).toBe('Loves the steppe');
     expect(readableAnswer({ description: 'Ten years off-road' })).toBe('Ten years off-road');
