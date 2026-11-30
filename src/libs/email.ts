@@ -4,14 +4,25 @@ const logger = createLogger('EMAIL');
 
 const RESEND_API_URL = 'https://api.resend.com/emails';
 
-export const DEFAULT_EMAIL_FROM = 'Rally for Rangers <noreply@rallyforrangers.org>';
-export const DEFAULT_ADMIN_NOTIFY_EMAIL = 'info@rally4rangers.org';
+/** One Resend account and one verified domain (mongolec.org) send for both projects. */
+export const DEFAULT_EMAIL_FROM_ADDRESS = 'info@mongolec.org';
+export const DEFAULT_ADMIN_NOTIFY_EMAIL = 'info@mongolec.org';
+
+/** The display name each project sends under; the address is shared. */
+export const EMAIL_SENDER_NAMES = {
+  rally: 'Rally for Rangers',
+  mec: 'Mongol Ecology Center',
+} as const;
+
+export type EmailBrand = keyof typeof EMAIL_SENDER_NAMES;
 
 export interface SendEmailInput {
   to: string | string[];
   subject: string;
   html: string;
   replyTo?: string;
+  /** Which project the email is from; defaults to Rally for Rangers. */
+  brand?: EmailBrand;
 }
 
 export interface SendEmailResult {
@@ -44,7 +55,7 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
     return { sent: false, reason: 'RESEND_API_KEY not set' };
   }
 
-  const from = process.env.EMAIL_FROM || DEFAULT_EMAIL_FROM;
+  const from = senderFor(input.brand ?? 'rally');
 
   try {
     const response = await fetch(RESEND_API_URL, {
@@ -79,6 +90,20 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
     });
     return { sent: false, reason: getErrorMessage(error) };
   }
+}
+
+/** "Rally for Rangers <info@mongolec.org>"; EMAIL_FROM_ADDRESS overrides the address. */
+export function senderFor(brand: EmailBrand): string {
+  const address = process.env.EMAIL_FROM_ADDRESS || DEFAULT_EMAIL_FROM_ADDRESS;
+  return `${EMAIL_SENDER_NAMES[brand]} <${address}>`;
+}
+
+const RALLY_TENANT_SLUG = 'rally-for-rangers';
+
+/** The brand an email to this tenant's people goes out under (Rally for Rangers when unknown). */
+export function brandForTenant(tenant: { slug?: string | null } | null | undefined): EmailBrand {
+  if (!tenant?.slug || tenant.slug === RALLY_TENANT_SLUG) return 'rally';
+  return 'mec';
 }
 
 export function getAdminNotifyEmail(): string {

@@ -1,6 +1,6 @@
 import { assertPermission } from '@/utils/permissions';
 import { assertSubmissionAllowed } from '@/middleware/submission-throttle';
-import { sendEmail } from '@/libs/email';
+import { brandForTenant, sendEmail } from '@/libs/email';
 import { newsletterWelcomeEmail } from '@/libs/email-templates/newsletter';
 import { createLogger } from '@/utils/logger';
 
@@ -69,9 +69,11 @@ export const newsletterMutations = {
         },
       });
 
+      const brand = brandForTenant(context.tenant);
       void sendEmail({
         to: subscription.email,
-        ...newsletterWelcomeEmail({ firstName: subscription.firstName }),
+        brand,
+        ...newsletterWelcomeEmail({ firstName: subscription.firstName }, brand),
       }).catch((error: unknown) =>
         logger.error(
           'Failed to send newsletter welcome email',

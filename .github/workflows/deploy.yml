@@ -37,12 +37,12 @@ jobs:
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
           command_timeout: 10m
-          envs: GHCR_TOKEN,GHCR_USERNAME,B2_ENDPOINT,B2_REGION,B2_ACCESS_KEY_ID,B2_SECRET_ACCESS_KEY,B2_BUCKET_NAME,CORS_ORIGIN,COOKIE_DOMAIN,POSTGRES_PASSWORD,REDIS_PASSWORD,JWT_SECRET,ENCRYPTION_KEY
+          envs: GHCR_TOKEN,GHCR_USERNAME,B2_ENDPOINT,B2_REGION,B2_ACCESS_KEY_ID,B2_SECRET_ACCESS_KEY,B2_BUCKET_NAME,CORS_ORIGIN,COOKIE_DOMAIN,POSTGRES_PASSWORD,REDIS_PASSWORD,JWT_SECRET,ENCRYPTION_KEY,RESEND_API_KEY,ADMIN_NOTIFY_EMAIL,EMAIL_FROM_ADDRESS
           script: |
             echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USERNAME" --password-stdin
             cd ~/apps/mongolec-backend
 
-            for var in B2_ENDPOINT B2_REGION B2_ACCESS_KEY_ID B2_SECRET_ACCESS_KEY B2_BUCKET_NAME CORS_ORIGIN COOKIE_DOMAIN POSTGRES_PASSWORD REDIS_PASSWORD JWT_SECRET ENCRYPTION_KEY; do
+            for var in B2_ENDPOINT B2_REGION B2_ACCESS_KEY_ID B2_SECRET_ACCESS_KEY B2_BUCKET_NAME CORS_ORIGIN COOKIE_DOMAIN POSTGRES_PASSWORD REDIS_PASSWORD JWT_SECRET ENCRYPTION_KEY RESEND_API_KEY ADMIN_NOTIFY_EMAIL EMAIL_FROM_ADDRESS; do
               value=$(eval echo "\$$var")
               if grep -q "^${var}=" .env; then
                 sed -i "s#^${var}=.*#${var}=${value}#" .env
@@ -51,8 +51,20 @@ jobs:
               fi
             done
 
+            # The server's docker-compose.prod.yml is not synced from git, so settings added after
+            # it was copied there are passed to the backend through this generated override.
+            # Blank values fall back to the code defaults (emails to/from info@mongolec.org).
+            cat > docker-compose.email.yml <<'YAML'
+            services:
+              backend:
+                environment:
+                  - RESEND_API_KEY=${RESEND_API_KEY}
+                  - ADMIN_NOTIFY_EMAIL=${ADMIN_NOTIFY_EMAIL}
+                  - EMAIL_FROM_ADDRESS=${EMAIL_FROM_ADDRESS}
+            YAML
+
             docker compose -f docker-compose.prod.yml pull
-            docker compose -f docker-compose.prod.yml --env-file .env up -d --force-recreate
+            docker compose -f docker-compose.prod.yml -f docker-compose.email.yml --env-file .env up -d --force-recreate
 
             # Each deploy leaves the previous backend image (~700 MB) behind. Remove images that no
             # container uses, or the 14 GB disk fills up (it did on 2026-11-25 and a deploy failed).
@@ -72,3 +84,6 @@ jobs:
           REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
           ENCRYPTION_KEY: ${{ secrets.ENCRYPTION_KEY }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          ADMIN_NOTIFY_EMAIL: ${{ secrets.ADMIN_NOTIFY_EMAIL }}
+          EMAIL_FROM_ADDRESS: ${{ secrets.EMAIL_FROM_ADDRESS }}
