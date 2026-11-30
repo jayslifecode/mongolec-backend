@@ -11,6 +11,7 @@ import { teamSchema } from './team';
 import { rangerSchema } from './ranger';
 import { participantSchema } from './participant';
 import { acceptanceSchema } from './acceptance';
+import { emailSchema } from './email';
 
 /**
  * Base Schema
@@ -62,6 +63,7 @@ export const typeDefs = [
   rangerSchema,
   participantSchema,
   acceptanceSchema,
+  emailSchema,
 ];
 
 export default typeDefs;

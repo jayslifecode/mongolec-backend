@@ -51,6 +51,14 @@ import { rangerMutations } from './mutations/ranger';
 import { participantMutations } from './mutations/participant';
 import { paymentQueries } from './queries/payment';
 import { paymentMutations } from './mutations/payment';
+import { emailCampaignQueries } from './queries/email-campaign';
+import { emailCampaignMutations } from './mutations/email-campaign';
+import { contactReplyMutations } from './mutations/contact-reply';
+import {
+  ContactMessageEmailFields,
+  ContactMessageReplyFields,
+  EmailCampaignFields,
+} from './email-types';
 
 /**
  * Custom scalar resolvers
@@ -201,6 +209,9 @@ export const resolvers = {
   MerchOrder,
   RallyApplication: RallyApplicationFields,
   RallyAcceptance: RallyAcceptanceFields,
+  EmailCampaign: EmailCampaignFields,
+  ContactMessage: ContactMessageEmailFields,
+  ContactMessageReply: ContactMessageReplyFields,
 
   // Root Query
   Query: {
@@ -233,6 +244,7 @@ export const resolvers = {
     ...participantQueries,
     ...paymentQueries,
     ...acceptanceQueries,
+    ...emailCampaignQueries,
   },
 
   // Root Mutation
@@ -260,6 +272,8 @@ export const resolvers = {
     ...participantMutations,
     ...paymentMutations,
     ...acceptanceMutations,
+    ...emailCampaignMutations,
+    ...contactReplyMutations,
   },
 };
 
