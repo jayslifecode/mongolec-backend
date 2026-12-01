@@ -53,6 +53,24 @@ describe('publicGraphQLError (production)', () => {
     expect(shown.code).toBe('GRAPHQL_VALIDATION_FAILED');
   });
 
+  it('shows a GraphQLError a resolver throws on purpose, e.g. "A tenant with this slug already exists"', () => {
+    // graphql-js wraps a thrown GraphQLError (no path yet) as the originalError of a new one.
+    const error = wrap(new GraphQLError('A tenant with this slug already exists'));
+    expect(publicGraphQLError({ ...base, message: error.message }, error, true).message).toBe(
+      'A tenant with this slug already exists'
+    );
+  });
+
+  it('still hides a GraphQLError that wraps a database or programming error', () => {
+    const dbFailure = new GraphQLError('connect ECONNREFUSED 10.0.0.5:5432', {
+      originalError: new TypeError('boom'),
+    });
+    const error = wrap(dbFailure);
+    expect(publicGraphQLError({ ...base, message: error.message }, error, true).message).toBe(
+      'Internal server error'
+    );
+  });
+
   it('hides programming and database errors', () => {
     const typeError = wrap(new TypeError("Cannot read properties of undefined (reading 'id')"));
     expect(

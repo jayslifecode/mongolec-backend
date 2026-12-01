@@ -216,8 +216,11 @@ export const teamMutations = {
     context: GraphQLContext
   ) => {
     checkPermission(context, 'content:update');
+    // Same scope as getContactMessages/getContactMessage: a super admin sees (and may update)
+    // every organisation's messages; everyone else only their own organisation's.
+    const isSuperAdmin = context.user?.roles?.includes('super_admin') ?? false;
     const existing = await context.prisma.contactMessage.findFirst({
-      where: { id, tenantId: context.user?.tenantId },
+      where: isSuperAdmin ? { id } : { id, tenantId: context.user?.tenantId },
     });
     if (!existing) throw new AppError('Contact message not found', ErrorType.NOT_FOUND, 404);
     return context.prisma.contactMessage.update({

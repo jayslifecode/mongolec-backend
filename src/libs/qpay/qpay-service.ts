@@ -6,6 +6,8 @@ import { notifyTeamOfPaidOrder } from '@/libs/merch-order-notifications';
 
 const logger = createLogger('QPAY_SERVICE');
 
+const AMOUNT_TOLERANCE = 0.01;
+
 export interface PaymentDisplay {
   orderId: string;
   invoiceId: string;
@@ -120,27 +122,45 @@ export async function confirmPayment(prisma: any, orderId: string): Promise<void
     return;
   }
 
-  await prisma.payment.update({
-    where: { id: payment.id },
-    data: {
-      status: 'PAID',
-      qpayPaymentId: paidRow.paymentId,
-      paidAmount: check.paidAmount,
-      fee: paidRow.fee,
-      netAmount: paidRow.netAmount,
-      paymentWallet: paidRow.wallet ?? null,
-      paymentType: paidRow.paymentType ?? null,
-      settlementStatus: paidRow.settlementStatus ?? null,
-      ebarimtCustomerNo: paidRow.ebarimtCustomerNo ?? null,
-      paidAt: new Date(),
-      callbackPayload: check.raw as any,
-    },
+  // The paid amount must cover what we invoiced (tiny epsilon for float rounding).
+  if (check.paidAmount + AMOUNT_TOLERANCE < payment.amount) {
+    logger.warn(
+      `confirmPayment: order ${orderId} underpaid (paid ${check.paidAmount}, expected ${payment.amount})`
+    );
+    return;
+  }
+
+  // Atomic PENDING -> PAID: of several concurrent callbacks only one gets count === 1 and
+  // goes on to deduct stock and notify. The payment and the order flip together, so a failure
+  // in between cannot leave a PAID payment on an unpaid order (QPay retries the callback).
+  const claimed = await prisma.$transaction(async (tx: any) => {
+    const result = await tx.payment.updateMany({
+      where: { id: payment.id, status: 'PENDING' },
+      data: {
+        status: 'PAID',
+        qpayPaymentId: paidRow.paymentId,
+        paidAmount: check.paidAmount,
+        fee: paidRow.fee,
+        netAmount: paidRow.netAmount,
+        paymentWallet: paidRow.wallet ?? null,
+        paymentType: paidRow.paymentType ?? null,
+        settlementStatus: paidRow.settlementStatus ?? null,
+        ebarimtCustomerNo: paidRow.ebarimtCustomerNo ?? null,
+        paidAt: new Date(),
+        callbackPayload: check.raw as any,
+      },
+    });
+    if (result.count !== 1) return false;
+    await tx.merchOrder.update({ where: { id: orderId }, data: { status: 'PAID' } });
+    return true;
   });
-  await prisma.merchOrder.update({ where: { id: orderId }, data: { status: 'PAID' } });
+  if (!claimed) {
+    logger.info(`confirmPayment: order ${orderId} already confirmed by another callback`);
+    return;
+  }
 
   // Deduct stock now that the order is paid. This runs exactly once because the
-  // block above only executes on the PENDING -> PAID transition (a repeated
-  // callback finds no PENDING payment and returns early).
+  // claim above only succeeds for one caller on the PENDING -> PAID transition.
   const items = await prisma.merchOrderItem.findMany({ where: { orderId } });
   for (const item of items) {
     const product = await prisma.merchProduct.findUnique({ where: { id: item.productId } });

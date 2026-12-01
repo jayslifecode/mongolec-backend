@@ -1,4 +1,4 @@
-import type { GraphQLFormattedError } from 'graphql';
+import { GraphQLError, type GraphQLFormattedError } from 'graphql';
 import { AppError } from '@/types';
 
 /** GraphQL error codes that describe the caller's input and are safe to show. */
@@ -18,7 +18,8 @@ export interface PublicGraphQLError {
 /**
  * What a client may see of an error. In production we show:
  * - our own AppErrors, with their type;
- * - messages thrown on purpose as a plain `Error` ("Story with this slug already exists");
+ * - messages thrown on purpose as a plain `Error` ("Story with this slug already exists")
+ *   or as a `GraphQLError` of our own;
  * - input validation errors, so a form can say which field is wrong.
  * Programming errors (TypeError, ...) and database errors are hidden behind
  * "Internal server error"; they are logged in full by the caller.
@@ -39,7 +40,12 @@ export function publicGraphQLError(
   if (typeof inputCode === 'string' && INPUT_ERROR_CODES.has(inputCode)) {
     return { message: formatted.message, code: inputCode, ...where };
   }
-  const isDeliberate = original instanceof Error && original.constructor === Error;
+  // A GraphQLError our resolvers throw themselves ("A tenant with this slug already exists")
+  // is deliberate too — unless it is itself wrapping another error.
+  const isOwnGraphQLError =
+    original instanceof GraphQLError && original.originalError === undefined;
+  const isDeliberate =
+    (original instanceof Error && original.constructor === Error) || isOwnGraphQLError;
   if (isProduction && !isDeliberate) {
     return { message: 'Internal server error', code: 'INTERNAL_ERROR', ...where };
   }

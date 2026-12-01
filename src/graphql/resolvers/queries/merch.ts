@@ -1,4 +1,5 @@
 import { GraphQLContext } from '@/types';
+import { clampLimit, safeOrderBy, safeDirection, maxLimitFor } from '@/utils/pagination';
 import { createLogger } from '@/utils/logger';
 import { getLocalizedContent } from '@/libs/localization';
 import { resolveActiveDiscount } from '@/libs/discounts';
@@ -32,14 +33,17 @@ export const merchQueries = {
         isFeatured,
         tenantId,
         tenantSlug,
-        limit = 50,
         offset = 0,
       } = args;
+
+      const limit = clampLimit(args.limit, 50, maxLimitFor(context));
 
       // Build where clause
       const where: any = { deletedAt: null };
 
-      if (status) where.status = status;
+      // Visitors only see products on sale.
+      const effectiveStatus = context.user ? status : 'ACTIVE';
+      if (effectiveStatus) where.status = effectiveStatus;
       if (categoryId) where.categoryId = categoryId;
       if (isFeatured !== undefined) where.isFeatured = isFeatured;
 
@@ -135,6 +139,8 @@ export const merchQueries = {
       });
 
       if (!product || product.deletedAt) return null;
+      // Visitors may open products on sale, and sold-out ones from a shared link; never drafts.
+      if (!context.user && !['ACTIVE', 'OUT_OF_STOCK'].includes(product.status)) return null;
 
       // Transform for localization
       return {

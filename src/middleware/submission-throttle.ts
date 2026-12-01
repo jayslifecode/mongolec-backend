@@ -37,7 +37,7 @@ async function redisIncrement(fullKey: string, windowSec: number): Promise<numbe
   const redis = redisClient.getClient();
   const pipeline = redis.pipeline();
   pipeline.incr(fullKey);
-  pipeline.expire(fullKey, windowSec);
+  pipeline.expire(fullKey, windowSec, 'NX'); // fixed window: retrying does not extend it
   const results = await pipeline.exec();
   const count = results?.[0]?.[1] as number;
   return count;

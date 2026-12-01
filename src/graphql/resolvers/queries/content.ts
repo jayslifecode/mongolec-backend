@@ -1,5 +1,6 @@
 import { GraphQLContext } from '@/types';
 import { createLogger } from '@/utils/logger';
+import { clampLimit, safeOrderBy, safeDirection, maxLimitFor } from '@/utils/pagination';
 
 const logger = createLogger('CONTENT_QUERIES');
 
@@ -13,12 +14,16 @@ export const contentQueries = {
    */
   getContent: async (_: any, args: any, context: GraphQLContext) => {
     try {
-      const { status = 'PUBLISHED', limit = 10, offset = 0 } = args;
+      const { status = 'PUBLISHED', offset = 0 } = args;
+      const limit = clampLimit(args.limit, 10, maxLimitFor(context));
 
+      // Visitors only see published content of the tenant they named.
+      if (!context.user && !context.tenant?.id) return [];
       const contents = await context.prisma.content.findMany({
         where: {
           deletedAt: null,
-          status: status
+          status: context.user ? status : 'PUBLISHED',
+          ...(context.user ? {} : { tenantId: context.tenant?.id }),
         },
         include: {
           tenant: true
@@ -40,8 +45,11 @@ export const contentQueries = {
    */
   getContentById: async (_: any, { id }: { id: string }, context: GraphQLContext) => {
     try {
-      const content = await context.prisma.content.findUnique({
-        where: { id },
+      const content = await context.prisma.content.findFirst({
+        where: {
+          id,
+          ...(context.user ? {} : { status: 'PUBLISHED', tenantId: context.tenant?.id ?? '' }),
+        },
         include: {
           tenant: true
         }

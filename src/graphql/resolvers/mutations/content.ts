@@ -9,6 +9,7 @@ import {
   NotFoundError,
   ValidationError
 } from '@/utils/errors';
+import { tenantScope } from '@/utils/tenant-scope';
 import type {
   CreateContentArgs,
   UpdateContentArgs
@@ -71,8 +72,8 @@ export const contentMutations = {
       const { id, input } = args;
 
       // Check if content exists
-      const existingContent = await context.prisma.content.findUnique({
-        where: { id },
+      const existingContent = await context.prisma.content.findFirst({
+        where: { id, ...tenantScope(context) },
       });
 
       if (!existingContent || existingContent.deletedAt) {
@@ -123,8 +124,8 @@ export const contentMutations = {
     async (_parent: unknown, args: { id: string }, context: GraphQLContext) => {
       const { id } = args;
 
-      const content = await context.prisma.content.findUnique({
-        where: { id },
+      const content = await context.prisma.content.findFirst({
+        where: { id, ...tenantScope(context) },
       });
 
       if (!content || content.deletedAt) {

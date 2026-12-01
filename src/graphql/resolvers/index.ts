@@ -1,3 +1,4 @@
+import { NewsArticleFields } from '@/libs/news-featured-image';
 import { GraphQLScalarType, Kind } from 'graphql';
 import { canManageApplications } from '@/utils/application-access';
 import {
@@ -54,6 +55,7 @@ import { paymentMutations } from './mutations/payment';
 import { emailCampaignQueries } from './queries/email-campaign';
 import { emailCampaignMutations } from './mutations/email-campaign';
 import { contactReplyMutations } from './mutations/contact-reply';
+import { publicFieldGuards } from './public-field-guards';
 import {
   ContactMessageEmailFields,
   ContactMessageReplyFields,
@@ -207,11 +209,13 @@ export const resolvers = {
   Rally,
   Participant,
   MerchOrder,
+  ...publicFieldGuards,
   RallyApplication: RallyApplicationFields,
   RallyAcceptance: RallyAcceptanceFields,
   EmailCampaign: EmailCampaignFields,
   ContactMessage: ContactMessageEmailFields,
   ContactMessageReply: ContactMessageReplyFields,
+  NewsArticle: NewsArticleFields,
 
   // Root Query
   Query: {

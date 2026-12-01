@@ -42,14 +42,24 @@ jobs:
             echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USERNAME" --password-stdin
             cd ~/apps/mongolec-backend
 
-            for var in B2_ENDPOINT B2_REGION B2_ACCESS_KEY_ID B2_SECRET_ACCESS_KEY B2_BUCKET_NAME CORS_ORIGIN COOKIE_DOMAIN POSTGRES_PASSWORD REDIS_PASSWORD JWT_SECRET ENCRYPTION_KEY RESEND_API_KEY RESEND_TEMPLATES_API_KEY ADMIN_NOTIFY_EMAIL EMAIL_FROM_ADDRESS; do
-              value=$(eval echo "\$$var")
-              if grep -q "^${var}=" .env; then
-                sed -i "s#^${var}=.*#${var}=${value}#" .env
-              else
-                echo "${var}=${value}" >> .env
-              fi
+            # Write each setting into .env without the old `eval echo` + `sed s#..#..#`, which ran
+            # $(...) inside values and corrupted secrets containing # & \ or spaces. (docker compose
+            # still reads .env itself, so `$` keeps its compose meaning, exactly as before.)
+            # `eval "value=\${$var}"` reads the variable named by $var without re-parsing its value.
+            # An empty critical secret stops the deploy (before .env is touched) instead of
+            # starting the API with a blank one.
+            for var in POSTGRES_PASSWORD REDIS_PASSWORD JWT_SECRET ENCRYPTION_KEY; do
+              eval "value=\${$var}"
+              if [ -z "$value" ]; then echo "Secret $var is empty; not deploying." >&2; exit 1; fi
             done
+            touch .env
+            for var in B2_ENDPOINT B2_REGION B2_ACCESS_KEY_ID B2_SECRET_ACCESS_KEY B2_BUCKET_NAME CORS_ORIGIN COOKIE_DOMAIN POSTGRES_PASSWORD REDIS_PASSWORD JWT_SECRET ENCRYPTION_KEY RESEND_API_KEY RESEND_TEMPLATES_API_KEY ADMIN_NOTIFY_EMAIL EMAIL_FROM_ADDRESS; do
+              eval "value=\${$var}"
+              grep -v "^${var}=" .env > .env.next || true
+              printf '%s=%s\n' "$var" "$value" >> .env.next
+              mv .env.next .env
+            done
+            chmod 600 .env
 
             # The server's docker-compose.prod.yml is not synced from git, so settings added after
             # it was copied there are passed to the backend through this generated override.

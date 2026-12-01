@@ -1,5 +1,6 @@
 import { assertPermission } from '@/utils/permissions';
 import { AppError, ErrorType } from '@/types';
+import { withJsonNulls } from '@/utils/prisma-json';
 
 /** A rally cannot end before it starts. */
 function assertDateOrder(startDate: Date, endDate: Date): void {
@@ -84,7 +85,7 @@ export const rallyMutations = {
       const rally = await writeRally(context.prisma, feature, db =>
         db.rally.create({
           data: {
-            ...rallyData,
+            ...withJsonNulls('Rally', rallyData),
             duration,
             tenantId: resolvedTenantId,
             createdById: context.user.id,
@@ -170,7 +171,7 @@ export const rallyMutations = {
         db.rally.update({
           where: { id },
           data: {
-            ...data,
+            ...withJsonNulls('Rally', data),
             ...(duration && { duration }),
             updatedById: context.user.id,
           },

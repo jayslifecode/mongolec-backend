@@ -25,12 +25,13 @@ function makePrisma() {
     currency: 'MNT',
     expiresAt: new Date(Date.now() + 60000),
   };
-  return {
+  const prisma: any = {
     _payment: payment,
     payment: {
       findFirst: jest.fn().mockResolvedValue(null),
       create: jest.fn().mockResolvedValue(payment),
       update: jest.fn().mockResolvedValue({ ...payment, status: 'PAID' }),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     merchOrder: {
       findUnique: jest.fn().mockResolvedValue({ id: 'order-1', status: 'AWAITING_PAYMENT' }),
@@ -38,7 +39,10 @@ function makePrisma() {
     },
     merchOrderItem: { findMany: jest.fn().mockResolvedValue([]) },
     merchProduct: { update: jest.fn().mockResolvedValue({}) },
-  } as any;
+  };
+  // $transaction runs the callback against the same fake (no real rollback here).
+  prisma.$transaction = jest.fn(async (fn: (tx: unknown) => unknown) => fn(prisma));
+  return prisma;
 }
 
 const order = {
@@ -105,6 +109,66 @@ describe('qpay-service', () => {
       where: { id: 'prod-1' },
       data: { inventory: { decrement: 3 } },
     });
+  });
+
+  it('confirmPayment does not mark an underpaid invoice as paid', async () => {
+    (client.checkPayment as jest.Mock).mockResolvedValue({
+      count: 1,
+      paidAmount: 10,
+      rows: [{ paymentId: 'p9', paymentStatus: 'PAID', paymentAmount: 10 }],
+      raw: {},
+    });
+    const prisma = makePrisma();
+    prisma.payment.findFirst.mockResolvedValue(prisma._payment);
+    await confirmPayment(prisma, 'order-1');
+    expect(prisma.payment.updateMany).not.toHaveBeenCalled();
+    expect(prisma.merchOrder.update).not.toHaveBeenCalled();
+  });
+
+  it('confirmPayment only proceeds for the callback that wins the PENDING -> PAID transition', async () => {
+    (client.checkPayment as jest.Mock).mockResolvedValue({
+      count: 1,
+      paidAmount: 1000,
+      rows: [{ paymentId: 'p9', paymentStatus: 'PAID', paymentAmount: 1000 }],
+      raw: {},
+    });
+    const prisma = makePrisma();
+    prisma.payment.findFirst.mockResolvedValue(prisma._payment);
+    prisma.payment.updateMany.mockResolvedValue({ count: 0 });
+    prisma.merchOrderItem.findMany.mockResolvedValue([{ productId: 'prod-1', quantity: 3 }]);
+    await confirmPayment(prisma, 'order-1');
+    expect(prisma.payment.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'pay-1', status: 'PENDING' } })
+    );
+    expect(prisma.merchOrder.update).not.toHaveBeenCalled();
+    expect(prisma.merchProduct.update).not.toHaveBeenCalled();
+  });
+
+  it('confirmPayment marks the payment and the order PAID in one transaction', async () => {
+    (client.checkPayment as jest.Mock).mockResolvedValue({
+      count: 1,
+      paidAmount: 1000,
+      rows: [{ paymentId: 'p9', paymentStatus: 'PAID', paymentAmount: 1000 }],
+      raw: {},
+    });
+    const prisma = makePrisma();
+    prisma.payment.findFirst.mockResolvedValue(prisma._payment);
+    await confirmPayment(prisma, 'order-1');
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(prisma.merchOrder.update).toHaveBeenCalledWith({ where: { id: 'order-1' }, data: { status: 'PAID' } });
+  });
+
+  it('confirmPayment fails (so QPay retries) when the order cannot be marked paid', async () => {
+    (client.checkPayment as jest.Mock).mockResolvedValue({
+      count: 1,
+      paidAmount: 1000,
+      rows: [{ paymentId: 'p9', paymentStatus: 'PAID', paymentAmount: 1000 }],
+      raw: {},
+    });
+    const prisma = makePrisma();
+    prisma.payment.findFirst.mockResolvedValue(prisma._payment);
+    prisma.merchOrder.update.mockRejectedValue(new Error('db down'));
+    await expect(confirmPayment(prisma, 'order-1')).rejects.toThrow('db down');
   });
 
   it('confirmPayment is a no-op when QPay reports unpaid', async () => {

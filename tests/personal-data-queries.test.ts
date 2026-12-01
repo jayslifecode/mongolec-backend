@@ -56,10 +56,13 @@ describe.each(PROTECTED)('%s', (_name, resolve, args) => {
 });
 
 describe('checkHasNominated', () => {
-  it('stays public: the nomination form asks it before submitting, and it reveals only yes/no', async () => {
-    const context = buildContext(null);
+  it('requires a signed-in nomination manager: it would otherwise reveal who has nominated', async () => {
     await expect(
-      nominationQueries.checkHasNominated(null, { rallyId: 'r1', email: 'a@b.c' }, context)
+      nominationQueries.checkHasNominated(null, { rallyId: 'r1', email: 'a@b.c' }, buildContext(null))
+    ).rejects.toThrow();
+    const manager = { id: 'u', roles: ['admin'], permissions: [] };
+    await expect(
+      nominationQueries.checkHasNominated(null, { rallyId: 'r1', email: 'a@b.c' }, buildContext(manager))
     ).resolves.toBe(true);
   });
 });

@@ -6,8 +6,8 @@ import { AuthenticationError, AuthorizationError } from '@/utils/errors';
  * matched, so stories, nominations, newsletter, media and park partners refused everyone.
  *
  * - super_admin may do anything.
- * - Stories and park partners are content: no story:* or partnership:* permissions are seeded,
- *   so they fall back to the matching content:* permission.
+ * - Stories, park partners and news are content: no story:*, partnership:* or news:* permissions
+ *   are seeded, so they fall back to the matching content:* permission.
  * - Nominations and the newsletter hold people's personal details, so besides their own
  *   permission only tenant admins (and super admins) may manage them.
  */
@@ -24,6 +24,9 @@ const CONTENT_FALLBACK: Record<string, string> = {
   'partnership:update': 'content:update',
   'partnership:manage': 'content:update',
   'partnership:delete': 'content:delete',
+  'news:create': 'content:create',
+  'news:update': 'content:update',
+  'news:delete': 'content:delete',
 };
 
 const ADMIN_ROLE_PERMISSIONS = new Set(['nomination:manage', 'newsletter:manage']);

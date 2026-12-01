@@ -4,8 +4,16 @@ function ctx(overrides: any = {}) {
   return {
     prisma: {
       merchDiscount: {
+        findFirst: jest.fn().mockResolvedValue({ id: 'd1', tenantId: 'tenant-1' }),
         create: jest.fn().mockResolvedValue({ id: 'd1', products: [] }),
         update: jest.fn().mockResolvedValue({ id: 'd1', products: [] }),
+      },
+      merchProduct: {
+        findMany: jest
+          .fn()
+          .mockImplementation(({ where }: any) =>
+            Promise.resolve(where.id.in.map((id: string) => ({ id })))
+          ),
       },
     },
     user: {

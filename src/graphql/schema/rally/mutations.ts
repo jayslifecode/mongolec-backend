@@ -528,9 +528,6 @@ export const rallyMutations = gql`
     # Subscribe to newsletter (public)
     subscribeToNewsletter(data: NewsletterSubscribeInput!): MutationResponse!
 
-    # Unsubscribe from newsletter (public)
-    unsubscribeFromNewsletter(email: String!): MutationResponse!
-
     # Update subscription (user)
     updateNewsletterSubscription(
       email: String!

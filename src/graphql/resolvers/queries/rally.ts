@@ -1,4 +1,7 @@
 import { Prisma } from '@prisma/client';
+import { clampLimit, safeOrderBy, safeDirection, maxLimitFor, DEFAULT_PAGE_LIMIT } from '@/utils/pagination';
+
+const RALLY_SORT_FIELDS = ['createdAt', 'updatedAt', 'startDate', 'endDate', 'status', 'slug'] as const;
 
 /** Drafts are work in progress in the admin; visitors never see them. */
 const HIDE_DRAFTS: Prisma.RallyWhereInput = { status: { not: 'DRAFT' } };
@@ -22,15 +25,21 @@ export const rallyQueries = {
   getRallies: async (_: any, args: any, context: any) => {
     const {
       page = 1,
-      limit = 20,
+      limit: limitArg,
       status,
       search: _search, // not yet implemented — JSON field search needs raw SQL
-      orderBy = 'createdAt',
-      orderDirection = 'desc',
+      orderBy: orderByArg,
+      orderDirection: orderDirectionArg,
       tenantId: tenantIdArg,
       isFeatured,
     } = args;
+    const limit = clampLimit(limitArg, DEFAULT_PAGE_LIMIT, maxLimitFor(context));
+    const orderBy = safeOrderBy(orderByArg, RALLY_SORT_FIELDS, 'createdAt');
+    const orderDirection = safeDirection(orderDirectionArg);
     const isSuperAdmin = context.user?.roles?.includes('super_admin');
+
+    // Without a resolved tenant a visitor gets nothing, never rows from every tenant.
+    if (!isSuperAdmin && !context.tenant?.id) return emptyPage(page, limit);
 
     try {
       // Build where clause
@@ -71,7 +80,6 @@ export const rallyQueries = {
                 id: true,
                 firstName: true,
                 lastName: true,
-                email: true,
               },
             },
             updatedBy: {
@@ -79,7 +87,6 @@ export const rallyQueries = {
                 id: true,
                 firstName: true,
                 lastName: true,
-                email: true,
               },
             },
             _count: {
@@ -117,6 +124,7 @@ export const rallyQueries = {
     if (!slug && !id) {
       throw new Error('Either slug or id must be provided');
     }
+    if (!context.tenant?.id) throw new Error('Rally not found');
 
     try {
       const rally = await context.prisma.rally.findFirst({
@@ -134,7 +142,6 @@ export const rallyQueries = {
               id: true,
               firstName: true,
               lastName: true,
-              email: true,
             },
           },
           updatedBy: {
@@ -142,7 +149,6 @@ export const rallyQueries = {
               id: true,
               firstName: true,
               lastName: true,
-              email: true,
             },
           },
           applications: {
@@ -176,7 +182,9 @@ export const rallyQueries = {
 
   // Get upcoming rallies
   getUpcomingRallies: async (_: any, args: any, context: any) => {
-    const { page = 1, limit = 20 } = args;
+    const { page = 1 } = args;
+    const limit = clampLimit(args.limit, DEFAULT_PAGE_LIMIT, maxLimitFor(context));
+    if (!context.tenant?.id) return emptyPage(page, limit);
 
     try {
       const where: Prisma.RallyWhereInput = {
@@ -235,7 +243,9 @@ export const rallyQueries = {
 
   // Get past rallies
   getPastRallies: async (_: any, args: any, context: any) => {
-    const { page = 1, limit = 20 } = args;
+    const { page = 1 } = args;
+    const limit = clampLimit(args.limit, DEFAULT_PAGE_LIMIT, maxLimitFor(context));
+    if (!context.tenant?.id) return emptyPage(page, limit);
 
     try {
       const where: Prisma.RallyWhereInput = {
@@ -305,6 +315,7 @@ export const rallyQueries = {
 
   // Get recruiting rallies (accepting applications)
   getRecruitingRallies: async (_: any, _args: any, context: any) => {
+    if (!context.tenant?.id) return [];
     try {
       return await context.prisma.rally.findMany({
         where: {

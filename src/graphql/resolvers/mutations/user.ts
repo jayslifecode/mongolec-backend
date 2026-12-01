@@ -11,6 +11,8 @@ import {
   ConflictError,
   AuthorizationError
 } from '@/utils/errors';
+import { redisClient } from '@/database/redis';
+import { authCacheKey } from '@/auth/auth.middleware';
 import type {
   ApproveUserArgs,
   RejectUserArgs,
@@ -71,6 +73,9 @@ export const userMutations = {
         include: { tenant: true },
       });
 
+      // Drop the cached auth entry so the change applies on the next request, not in 5 minutes.
+      await redisClient.del(authCacheKey(userId));
+
       logger.info(`User approved: ${hashEmail(approvedUser.email)} by ${hashEmail(context.user.email)}`);
 
       return {
@@ -126,6 +131,9 @@ export const userMutations = {
         include: { tenant: true },
       });
 
+      // Drop the cached auth entry so the change applies on the next request, not in 5 minutes.
+      await redisClient.del(authCacheKey(userId));
+
       logger.info(`User rejected: ${hashEmail(rejectedUser.email)} by ${hashEmail(context.user.email)}`, { reason });
 
       return {
@@ -176,6 +184,9 @@ export const userMutations = {
         include: { tenant: true },
       });
 
+      // Drop the cached auth entry so the change applies on the next request, not in 5 minutes.
+      await redisClient.del(authCacheKey(userId));
+
       logger.info(`User activated: ${hashEmail(activatedUser.email)} by ${hashEmail(context.user.email)}`);
 
       return {
@@ -225,6 +236,9 @@ export const userMutations = {
         },
         include: { tenant: true },
       });
+
+      // Drop the cached auth entry so the change applies on the next request, not in 5 minutes.
+      await redisClient.del(authCacheKey(userId));
 
       logger.info(`User deactivated: ${hashEmail(deactivatedUser.email)} by ${hashEmail(context.user.email)}`, { reason });
 

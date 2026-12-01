@@ -195,6 +195,7 @@ export const nominationQueries = {
 
   // Check if email has already submitted a nomination for this tenant
   checkHasNominated: async (_: any, args: any, context: any) => {
+    assertPermission(context, 'nomination:manage');
     const { email } = args;
 
     try {

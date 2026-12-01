@@ -1,6 +1,7 @@
 import { GraphQLContext } from '@/types';
 import { authenticated, withPermission } from '@/graphql/decorators/auth';
 import { buildOrdersWorkbookBase64 } from '@/libs/order-export';
+import { requestTenantId, tenantScope } from '@/utils/tenant-scope';
 
 export interface ExportInput {
   orderIds?: string[];
@@ -30,8 +31,8 @@ export const exportMerchOrders = withPermission('merch:read')(
       if (startDate) where.createdAt.gte = new Date(startDate);
       if (endDate) where.createdAt.lte = new Date(endDate);
     }
-    const effectiveTenant = tenantId ?? (context.user as { tenantId?: string })?.tenantId;
-    if (effectiveTenant) where.tenantId = effectiveTenant;
+    const scope = tenantScope(context, tenantId ?? requestTenantId(context));
+    if (scope.tenantId) where.tenantId = scope.tenantId;
 
     const orders = await context.prisma.merchOrder.findMany({
       where: where as never,

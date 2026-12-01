@@ -148,7 +148,10 @@ export function getExtensionFromMimeType(fileType: string): string {
  * @returns An object containing the pre-signed upload URL and the final public URL of the file.
  * @throws Error if fileType is invalid or not allowed
  */
-export const getPresignedUploadUrl = async (fileType: string): Promise<PresignedUrlResponse> => {
+export const getPresignedUploadUrl = async (
+  fileType: string,
+  size?: number
+): Promise<PresignedUrlResponse> => {
   // Validate MIME type
   if (!fileType) {
     logger.warn('Upload attempt without file type');
@@ -170,8 +173,8 @@ export const getPresignedUploadUrl = async (fileType: string): Promise<Presigned
     Bucket: B2_BUCKET_NAME,
     Key: key,
     ContentType: fileType,
-    // Add content length restrictions to presigned URL
-    // Note: This is a hint to the client; actual enforcement requires S3 bucket policies
+    // Signed Content-Length: the upload must be exactly the declared size (validated by the caller)
+    ...(size !== undefined && { ContentLength: size }),
   });
 
   // The pre-signed URL is valid for 1 hour
