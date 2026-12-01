@@ -1,5 +1,8 @@
 import { assertPermission } from '@/utils/permissions';
 import { Prisma } from '@prisma/client';
+import { clampLimit, safeOrderBy, safeDirection, maxLimitFor, DEFAULT_PAGE_LIMIT } from '@/utils/pagination';
+
+const STORY_SORT_FIELDS = ['createdAt', 'updatedAt', 'publishedAt', 'status', 'slug', 'displayOrder'] as const;
 
 const STORY_INCLUDE = {
   rally: {
@@ -16,7 +19,6 @@ const STORY_INCLUDE = {
       id: true,
       firstName: true,
       lastName: true,
-      email: true,
     },
   },
   tenant: {
@@ -28,24 +30,42 @@ const STORY_INCLUDE = {
   },
 };
 
+function emptyStoryPage(page: number, limit: number) {
+  return {
+    stories: [],
+    pagination: {
+      total: 0,
+      totalPages: 0,
+      currentPage: page,
+      perPage: limit,
+      hasNextPage: false,
+      hasPreviousPage: page > 1,
+    },
+  };
+}
+
 export const storyQueries = {
   getStories: async (_: any, args: any, context: any) => {
     const {
       page = 1,
-      limit = 20,
       status,
       type,
       rallyId,
       search,
-      orderBy = 'createdAt',
-      orderDirection = 'desc',
     } = args;
+    const limit = clampLimit(args.limit, DEFAULT_PAGE_LIMIT, maxLimitFor(context));
+    const orderBy = safeOrderBy(args.orderBy, STORY_SORT_FIELDS, 'createdAt');
+    const orderDirection = safeDirection(args.orderDirection);
+
+    if (!context.tenant?.id) return emptyStoryPage(page, limit);
 
     try {
+      // Drafts are work in progress: visitors only ever see published stories.
+      const effectiveStatus = context.user ? status : 'PUBLISHED';
       const where: Prisma.StoryWhereInput = {
         tenantId: context.tenant?.id,
         deletedAt: null,
-        ...(status && { status }),
+        ...(effectiveStatus && { status: effectiveStatus }),
         ...(type && { type }),
         ...(rallyId && { rallyId }),
         ...(search && {
@@ -90,6 +110,7 @@ export const storyQueries = {
     if (!slug && !id) {
       throw new Error('Either slug or id must be provided');
     }
+    if (!context.tenant?.id) throw new Error('Story not found');
 
     try {
       const canViewUnpublished = Boolean(context.user);
@@ -129,7 +150,9 @@ export const storyQueries = {
   },
 
   getPublishedStories: async (_: any, args: any, context: any) => {
-    const { page = 1, limit = 20, type, rallyId } = args;
+    const { page = 1, type, rallyId } = args;
+    const limit = clampLimit(args.limit, DEFAULT_PAGE_LIMIT, maxLimitFor(context));
+    if (!context.tenant?.id) return emptyStoryPage(page, limit);
 
     try {
       const where: Prisma.StoryWhereInput = {
@@ -178,7 +201,8 @@ export const storyQueries = {
   },
 
   getFeaturedStories: async (_: any, args: any, context: any) => {
-    const { limit = 6 } = args;
+    const limit = clampLimit(args.limit, 6, maxLimitFor(context));
+    if (!context.tenant?.id) return [];
 
     try {
       return await context.prisma.story.findMany({

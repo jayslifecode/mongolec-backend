@@ -93,50 +93,6 @@ export const newsletterMutations = {
     }
   },
 
-  // Unsubscribe from newsletter (public - no auth required, needs unsubscribe token)
-  unsubscribeFromNewsletter: async (_: any, args: any, context: any) => {
-    const { email } = args;
-
-    try {
-      // Find subscription
-      const existing = await context.prisma.newsletterSubscription.findFirst({
-        where: {
-          email: email.toLowerCase(),
-          tenantId: context.tenant?.id,
-          deletedAt: null,
-        },
-      });
-
-      if (!existing) {
-        throw new Error('Subscription not found');
-      }
-
-      if (existing.status === 'UNSUBSCRIBED') {
-        throw new Error('This email is already unsubscribed');
-      }
-
-      // Unsubscribe
-      const subscription = await context.prisma.newsletterSubscription.update({
-        where: { id: existing.id },
-        data: {
-          status: 'UNSUBSCRIBED',
-          unsubscribedAt: new Date(),
-        },
-      });
-
-      return {
-        success: true,
-        message: 'You have been successfully unsubscribed from our newsletter.',
-        subscription,
-      };
-    } catch (error) {
-      if (error instanceof Error && error.message === 'Subscription not found') throw error;
-      if (error instanceof Error && error.message.includes('already unsubscribed')) throw error;
-      console.error('Error unsubscribing from newsletter:', error);
-      throw new Error('Failed to unsubscribe from newsletter');
-    }
-  },
-
   // Update subscription (admin only)
   updateNewsletterSubscription: async (_: any, args: any, context: any) => {
     const { id, data } = args;

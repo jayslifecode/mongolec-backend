@@ -16,7 +16,7 @@ function ctx() {
             products: [{ id: 'p1' }],
           },
         ]),
-        findUnique: jest.fn().mockResolvedValue({
+        findFirst: jest.fn().mockResolvedValue({
           id: 'd1',
           name: 'Summer',
           type: 'PERCENT',

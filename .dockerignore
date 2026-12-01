@@ -1,0 +1,14 @@
+# Keep secrets, git history and local artefacts out of the image (Dockerfile.prod does `COPY . .`).
+.env
+.env.*
+!.env.example
+.git
+.github
+node_modules
+logs
+coverage
+*.log
+.claude
+.superpowers
+docs
+tests

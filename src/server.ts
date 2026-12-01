@@ -23,6 +23,8 @@ import { createLogger, logRequest } from '@/utils/logger';
 import { AppError, ErrorType } from '@/types';
 import { authenticate, optionalAuthenticate } from '@/auth';
 import { csrfProtection, graphqlRateLimit, authRateLimit, sanitizeBody } from '@/middleware';
+import { isOriginAllowed } from '@/utils/cors-origin';
+import { authRootFieldLimitPlugin } from '@/graphql/plugins/auth-root-field-limit';
 import { resolveRequestTenant, type RequestTenant } from '@/utils/request-tenant';
 import { publicGraphQLError } from '@/utils/format-graphql-error';
 
@@ -80,6 +82,9 @@ export class GraphQLServer {
         config.isDevelopment
           ? ApolloServerPluginLandingPageLocalDefault({ embed: true, includeCookies: true })
           : ApolloServerPluginLandingPageDisabled(),
+
+        // At most one login/register/forgotPassword per document (aliases cannot batch guesses)
+        authRootFieldLimitPlugin(),
 
         // Custom plugins for logging and monitoring
         {
@@ -147,19 +152,13 @@ export class GraphQLServer {
       })
     );
 
-    // CORS configuration — allow any *.mongolec.org subdomain plus explicit env origins
-    const explicitOrigins = new Set(config.cors.origin);
+    // CORS configuration: exact https allow-list (known sites plus CORS_ORIGIN), localhost in dev
     this.app.use(
       cors({
         origin: (origin, callback) => {
-          // Allow non-browser requests (curl, Postman, server-to-server)
-          if (!origin) return callback(null, true);
-          // Allow any mongolec.org subdomain
-          if (origin.endsWith('.mongolec.org') || origin === 'https://mongolec.org') {
+          if (isOriginAllowed(origin, { envOrigins: config.cors.origin, isProduction: config.isProduction })) {
             return callback(null, true);
           }
-          // Allow explicit origins from CORS_ORIGIN env var (covers localhost etc.)
-          if (explicitOrigins.has(origin)) return callback(null, true);
           callback(new Error(`CORS: origin ${origin} not allowed`));
         },
         credentials: true,
@@ -397,6 +396,13 @@ graphql_operations_total 0
    * Initialize server connections and start listening
    */
   async start(): Promise<void> {
+    if (config.isProduction && !config.qpay.callbackSecret) {
+      // Not fatal: callback links become guessable, but every callback is still checked with
+      // QPay's API before an order is marked paid. Set it so forged callbacks are refused early.
+      logger.error(
+        'QPAY_CALLBACK_SECRET is empty in production: QPay callback links can be forged (payments are still verified with QPay)'
+      );
+    }
     try {
       // Validate JWT_SECRET before starting server
       if (

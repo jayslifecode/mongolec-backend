@@ -187,11 +187,9 @@ export const nominationMutations = {
 
     try {
       // Verify nomination exists
+      // (ParkNomination has no rally relation; asking to include one made every approval fail.)
       const existing = await context.prisma.parkNomination.findFirst({
         where: { id, tenantId: context.tenant?.id, deletedAt: null },
-        include: {
-          rally: true,
-        },
       });
 
       if (!existing) {

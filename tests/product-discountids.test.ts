@@ -8,6 +8,8 @@ function ctx() {
         update: jest.fn().mockResolvedValue({ id: 'p1' }),
         findUnique: jest.fn().mockResolvedValue({ id: 'p1' }),
       },
+      merchDiscount: { findMany: jest.fn().mockResolvedValue([{ id: 'd1' }]) },
+      merchCategory: { findFirst: jest.fn().mockResolvedValue({ id: 'c1' }) },
       merchVariant: { deleteMany: jest.fn(), createMany: jest.fn() },
     },
     user: { id: 'a', permissions: ['merch:create', 'merch:update'], tenantId: 'tenant-1' },

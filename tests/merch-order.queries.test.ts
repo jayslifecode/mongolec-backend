@@ -7,7 +7,7 @@ function adminContext() {
         findMany: jest
           .fn()
           .mockResolvedValue([{ id: 'order-1', orderNumber: 'MEC-20260618-ABC123' }]),
-        findUnique: jest
+        findFirst: jest
           .fn()
           .mockResolvedValue({ id: 'order-1', orderNumber: 'MEC-20260618-ABC123' }),
       },
@@ -40,8 +40,8 @@ describe('order queries (admin)', () => {
     const context = adminContext();
     const result = await orderQueries.getMerchOrderById({}, { id: 'order-1' }, context);
     expect(result?.id).toBe('order-1');
-    expect(context.prisma.merchOrder.findUnique).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 'order-1' } })
+    expect(context.prisma.merchOrder.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'order-1', tenantId: 'tenant-1' } })
     );
   });
 });

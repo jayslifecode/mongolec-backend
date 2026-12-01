@@ -1,3 +1,6 @@
+jest.mock('../src/middleware/submission-throttle', () => ({
+  assertSubmissionAllowed: async () => undefined,
+}));
 import { orderMutations } from '../src/graphql/resolvers/mutations/order';
 
 function buildContext(overrides: any = {}) {
@@ -152,9 +155,11 @@ describe('updateMerchOrderStatus', () => {
     return {
       prisma: {
         merchOrder: {
+          findFirst: jest.fn().mockResolvedValue({ id: 'order-1' }),
           update: jest.fn().mockResolvedValue({ id: 'order-1', status: 'CONFIRMED', items: [] }),
         },
       },
+      tenant: { id: 'tenant-1' },
       user: { id: 'admin-1', permissions: ['merch:update'], roles: ['admin'] },
     } as any;
   }

@@ -1,3 +1,6 @@
+jest.mock('../src/middleware/submission-throttle', () => ({
+  assertSubmissionAllowed: async () => undefined,
+}));
 import { orderMutations } from '../src/graphql/resolvers/mutations/order';
 
 function ctx() {

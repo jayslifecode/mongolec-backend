@@ -1,3 +1,6 @@
+jest.mock('../src/middleware/submission-throttle', () => ({
+  assertSubmissionAllowed: async () => undefined,
+}));
 // jest.config resets jest.fn() implementations before each test, so the mocks below are plain
 // functions recording into arrays (names must start with "mock" to be used in factories).
 const mockSent: any[] = [];
@@ -138,10 +141,11 @@ describe('new merch order notification', () => {
 
 describe('paid merch order notification', () => {
   function paymentPrisma() {
-    return {
+    const prisma: any = {
       payment: {
         findFirst: () => Promise.resolve({ id: 'pay-1', orderId: 'order-1', qpayInvoiceId: 'inv-1', status: 'PENDING' }),
         update: () => Promise.resolve({}),
+        updateMany: () => Promise.resolve({ count: 1 }),
       },
       merchOrder: {
         update: () => Promise.resolve({ id: 'order-1', status: 'PAID' }),
@@ -149,7 +153,9 @@ describe('paid merch order notification', () => {
       },
       merchOrderItem: { findMany: () => Promise.resolve([]) },
       merchProduct: { findUnique: () => Promise.resolve(null), update: () => Promise.resolve({}) },
-    } as any;
+    };
+    prisma.$transaction = (fn: (tx: unknown) => unknown) => fn(prisma);
+    return prisma;
   }
 
   it('emails the team once the payment is confirmed', async () => {

@@ -4,6 +4,8 @@ import { slugify } from '@/utils/index';
 import { authenticated, withPermission } from '@/graphql/decorators/auth';
 import { NotFoundError, ValidationError } from '@/utils/errors';
 import { syncProductVariants } from './merch-variants';
+import { tenantScope } from '@/utils/tenant-scope';
+import { withJsonNulls } from '@/utils/prisma-json';
 import type {
   CreateMerchProductArgs,
   UpdateMerchProductArgs,
@@ -25,6 +27,61 @@ const PERMISSIONS = {
   DELETE_CATEGORY: 'merch:category:delete',
 } as const;
 
+type Ids = string[] | null | undefined;
+
+/** A live product the caller's tenant owns, else NotFound. */
+async function findOwnedProduct(context: GraphQLContext, id: string) {
+  const product = await context.prisma.merchProduct.findFirst({
+    where: { id, deletedAt: null, ...tenantScope(context) },
+  });
+  if (!product) throw new NotFoundError('Merchandise product');
+  return product;
+}
+
+/** A live category the caller's tenant owns, else NotFound. */
+async function findOwnedCategory(context: GraphQLContext, id: string) {
+  const category = await context.prisma.merchCategory.findFirst({
+    where: { id, deletedAt: null, ...tenantScope(context) },
+    select: { id: true, tenantId: true },
+  });
+  if (!category) throw new NotFoundError('Merchandise category');
+  return category;
+}
+
+/** A live variant whose product the caller's tenant owns, else NotFound. */
+async function findOwnedVariant(context: GraphQLContext, id: string) {
+  const variant = await context.prisma.merchVariant.findFirst({
+    where: { id, product: { ...tenantScope(context) } },
+    select: { id: true },
+  });
+  if (!variant) throw new NotFoundError('Variant');
+  return variant;
+}
+
+/** `categoryId` and `discountIds` on a product write must belong to the product's tenant. */
+async function assertRelationsInTenant(
+  context: GraphQLContext,
+  tenantId: string,
+  categoryId: string | null | undefined,
+  discountIds: Ids
+): Promise<void> {
+  if (categoryId) {
+    const category = await context.prisma.merchCategory.findFirst({
+      where: { id: categoryId, deletedAt: null, tenantId },
+      select: { id: true },
+    });
+    if (!category) throw new NotFoundError('Merchandise category');
+  }
+  if (discountIds?.length) {
+    const unique = Array.from(new Set(discountIds));
+    const found = await context.prisma.merchDiscount.findMany({
+      where: { id: { in: unique }, deletedAt: null, tenantId },
+      select: { id: true },
+    });
+    if (found.length !== unique.length) throw new NotFoundError('Discount');
+  }
+}
+
 /**
  * Merch Mutation Resolvers
  * Handles merchandise product and category mutations with authentication
@@ -41,6 +98,12 @@ export const merchMutations = {
 
           // Extract variants and discount ids from input
           const { variants, discountIds, ...productData } = input;
+          await assertRelationsInTenant(
+            context,
+            context.user.tenantId,
+            (productData as any).categoryId,
+            discountIds
+          );
 
           // Generate slug if not provided
           const slug =
@@ -60,7 +123,7 @@ export const merchMutations = {
           const product = await context.prisma.merchProduct.create({
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             data: {
-              ...productData,
+              ...withJsonNulls('MerchProduct', productData),
               slug,
               publishedAt,
               tenantId: context.user.tenantId,
@@ -72,7 +135,7 @@ export const merchMutations = {
                 variants && variants.length > 0
                   ? {
                       create: variants.map((variant: any, index: number) => ({
-                        ...variant,
+                        ...withJsonNulls('MerchVariant', variant),
                         position: variant.position ?? index,
                         inventory: variant.inventory ?? 0,
                         isAvailable: variant.isAvailable ?? true,
@@ -110,19 +173,19 @@ export const merchMutations = {
           const { id, input } = args;
 
           // Check if product exists
-          const existingProduct = await context.prisma.merchProduct.findUnique({
-            where: { id },
-          });
-
-          if (!existingProduct || existingProduct.deletedAt) {
-            throw new NotFoundError('Merchandise product');
-          }
+          const existingProduct = await findOwnedProduct(context, id);
 
           // Extract variants and discount ids from input
           const { variants, discountIds, ...productData } = input;
+          await assertRelationsInTenant(
+            context,
+            existingProduct.tenantId,
+            (productData as any).categoryId,
+            discountIds
+          );
 
           // Update slug if name changed
-          const updateData: any = { ...productData };
+          const updateData: any = { ...withJsonNulls('MerchProduct', productData) };
           if (productData.name && !productData.slug) {
             updateData.slug = slugify(
               typeof productData.name === 'string'
@@ -181,13 +244,7 @@ export const merchMutations = {
         try {
           const { id } = args;
 
-          const product = await context.prisma.merchProduct.findUnique({
-            where: { id },
-          });
-
-          if (!product || product.deletedAt) {
-            throw new NotFoundError('Merchandise product');
-          }
+          await findOwnedProduct(context, id);
 
           await context.prisma.merchProduct.update({
             where: { id },
@@ -221,13 +278,7 @@ export const merchMutations = {
           const { productId, input } = args;
 
           // Check if product exists
-          const product = await context.prisma.merchProduct.findUnique({
-            where: { id: productId },
-          });
-
-          if (!product || product.deletedAt) {
-            throw new NotFoundError('Product');
-          }
+          await findOwnedProduct(context, productId);
 
           const variant = await context.prisma.merchVariant.create({
             data: {
@@ -258,10 +309,13 @@ export const merchMutations = {
       async (_parent: unknown, args: { id: string; input: any }, context: GraphQLContext) => {
         try {
           const { id, input } = args;
+          await findOwnedVariant(context, id);
+          // A variant never moves to another product.
+          const { productId: _ignoredProductId, ...variantData } = input ?? {};
 
           const variant = await context.prisma.merchVariant.update({
             where: { id },
-            data: input,
+            data: variantData,
           });
 
           logger.info(`Updated variant: ${variant.id}`, { userId: context.user.id });
@@ -281,6 +335,7 @@ export const merchMutations = {
     authenticated(async (_parent: unknown, args: { id: string }, context: GraphQLContext) => {
       try {
         const { id } = args;
+        await findOwnedVariant(context, id);
 
         await context.prisma.merchVariant.update({
           where: { id },
@@ -309,6 +364,14 @@ export const merchMutations = {
           const slug =
             input.slug ||
             slugify(typeof input.name === 'string' ? input.name : input.name.en || 'category');
+
+          if ((input as any).parentId) {
+            const parent = await context.prisma.merchCategory.findFirst({
+              where: { id: (input as any).parentId, deletedAt: null, tenantId: context.user.tenantId },
+              select: { id: true },
+            });
+            if (!parent) throw new NotFoundError('Merchandise category');
+          }
 
           const category = await context.prisma.merchCategory.create({
             data: {
@@ -342,10 +405,16 @@ export const merchMutations = {
       async (_parent: unknown, args: UpdateMerchCategoryArgs, context: GraphQLContext) => {
         try {
           const { id, input } = args;
+          await findOwnedCategory(context, id);
+          // Tenant and parent may not be re-pointed at another tenant's records.
+          const { tenantId: _ignoredTenantId, ...categoryData } = input as any;
+          if (categoryData.parentId) {
+            await findOwnedCategory(context, categoryData.parentId);
+          }
 
           const category = await context.prisma.merchCategory.update({
             where: { id },
-            data: input,
+            data: categoryData,
             include: {
               products: true,
               parent: true,
@@ -371,6 +440,7 @@ export const merchMutations = {
     authenticated(async (_parent: unknown, args: { id: string }, context: GraphQLContext) => {
       try {
         const { id } = args;
+        await findOwnedCategory(context, id);
 
         // Check if category has products
         const productsCount = await context.prisma.merchProduct.count({

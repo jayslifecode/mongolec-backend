@@ -1,5 +1,6 @@
 import { ValidationError } from '@/utils/errors';
 import type { MerchProductVariantInput } from '@/graphql/types/args';
+import { withJsonNulls } from '@/utils/prisma-json';
 
 export type VariantInput = MerchProductVariantInput;
 
@@ -19,7 +20,7 @@ export interface VariantStore {
 }
 
 const toWriteData = (variant: VariantInput, index: number): Record<string, unknown> => ({
-  ...variant,
+  ...withJsonNulls('MerchVariant', { ...variant }),
   position: variant.position ?? index,
   inventory: variant.inventory ?? 0,
   isAvailable: variant.isAvailable ?? true,

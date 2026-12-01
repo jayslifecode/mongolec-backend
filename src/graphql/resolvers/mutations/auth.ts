@@ -6,8 +6,17 @@ import { hashEmail } from '@/utils';
 import { AuthenticationError, NotFoundError, ValidationError, ConflictError } from '@/utils/errors';
 import type { LoginArgs, RegisterArgs } from '@/graphql/types/args';
 import { redisClient } from '@/database/redis';
+import { assertLoginAllowed, clearLoginFailures, recordLoginFailure } from '@/libs/login-throttle';
 
 const logger = createLogger('AUTH_MUTATIONS');
+
+// A real bcrypt hash (cost 10) of a random value, compared against when the account does not
+// exist so the response takes as long as for a wrong password.
+const DUMMY_PASSWORD_HASH = '$2a$10$XsOspNTgUiKQuuuB65/tZ.Itn.PK2uznE7jM3BZ4frZnPuuw.eDyq';
+
+function clientIp(context: GraphQLContext): string {
+  return context.req?.ip || context.req?.socket?.remoteAddress || 'unknown';
+}
 
 interface JWTPayload {
   id: string;
@@ -26,11 +35,17 @@ export const authMutations = {
   login: async (_parent: unknown, args: LoginArgs, context: GraphQLContext) => {
     try {
       const { email, password } = args;
+      const normalizedEmail = email.toLowerCase();
+
+      // Throttle inside the resolver so renamed operations or aliases cannot bypass it.
+      // Only failed attempts count (see libs/login-throttle).
+      const ip = clientIp(context);
+      await assertLoginAllowed(normalizedEmail, ip);
 
       // Find user by email
       const user = await context.prisma.user.findFirst({
         where: {
-          email: email.toLowerCase(),
+          email: normalizedEmail,
           isActive: true,
         },
         include: {
@@ -39,14 +54,18 @@ export const authMutations = {
       });
 
       if (!user) {
+        await bcrypt.compare(password, DUMMY_PASSWORD_HASH);
+        await recordLoginFailure(normalizedEmail, ip);
         throw new AuthenticationError('Invalid credentials');
       }
 
       // Verify password
       const isValidPassword = await bcrypt.compare(password, user.password);
       if (!isValidPassword) {
+        await recordLoginFailure(normalizedEmail, ip);
         throw new AuthenticationError('Invalid credentials');
       }
+      await clearLoginFailures(normalizedEmail, ip);
 
       // Check if tenant is active
       if (user.tenant.status !== 'ACTIVE') {

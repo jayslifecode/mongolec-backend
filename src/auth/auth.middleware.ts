@@ -24,7 +24,7 @@ interface CachedAuthUser {
   };
 }
 
-function authCacheKey(userId: string): string {
+export function authCacheKey(userId: string): string {
   return `auth:user:${userId}`;
 }
 

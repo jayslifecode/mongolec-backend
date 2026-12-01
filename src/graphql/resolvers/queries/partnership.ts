@@ -1,15 +1,22 @@
 import { Prisma } from '@prisma/client';
+import { clampLimit, safeOrderBy, safeDirection, maxLimitFor, DEFAULT_PAGE_LIMIT } from '@/utils/pagination';
+
+const PARTNERSHIP_SORT_FIELDS = ['createdAt', 'updatedAt', 'country', 'status'] as const;
 
 export const partnershipQueries = {
   // Get all partnerships with filters
   getParkPartnerships: async (_: any, args: any, context: any) => {
-    const { rallyId, country, status, page = 1, limit = 20, orderBy = 'createdAt', orderDirection = 'desc' } = args;
+    const { country, status, page = 1 } = args;
+    const limit = clampLimit(args.limit, DEFAULT_PAGE_LIMIT, maxLimitFor(context));
+    const orderBy = safeOrderBy(args.orderBy, PARTNERSHIP_SORT_FIELDS, 'createdAt');
+    const orderDirection = safeDirection(args.orderDirection);
+
+    if (!context.tenant?.id) return [];
 
     try {
       const where: Prisma.ParkPartnershipWhereInput = {
         tenantId: context.tenant?.id,
         deletedAt: null,
-        ...(rallyId && { rallyId }),
         ...(country && { country }),
         ...(status && { status }),
       };
@@ -40,6 +47,7 @@ export const partnershipQueries = {
   // Get single partnership by ID
   getParkPartnership: async (_: any, args: any, context: any) => {
     const { id } = args;
+    if (!context.tenant?.id) throw new Error('Park partnership not found');
 
     try {
       const partnership = await context.prisma.parkPartnership.findFirst({
@@ -63,13 +71,21 @@ export const partnershipQueries = {
 
   // Get partnership statistics
   getPartnershipStats: async (_: any, args: any, context: any) => {
-    const { rallyId } = args;
+    // ParkPartnership has no rallyId column; the `rallyId` arg is accepted but ignored.
+    if (!context.tenant?.id) {
+      return {
+        totalPartnerships: 0,
+        activePartnerships: 0,
+        prospectivePartnerships: 0,
+        confirmedPartnerships: 0,
+        uniqueCountryCount: 0,
+      };
+    }
 
     try {
       const where: Prisma.ParkPartnershipWhereInput = {
-        tenantId: context.tenant?.id,
+        tenantId: context.tenant.id,
         deletedAt: null,
-        ...(rallyId && { rallyId }),
       };
 
       const [
@@ -81,8 +97,8 @@ export const partnershipQueries = {
       ] = await Promise.all([
         context.prisma.parkPartnership.count({ where }),
         context.prisma.parkPartnership.count({ where: { ...where, status: 'ACTIVE' } }),
-        context.prisma.parkPartnership.count({ where: { ...where, status: 'PROSPECTIVE' } }),
-        context.prisma.parkPartnership.count({ where: { ...where, status: 'CONFIRMED' } }),
+        context.prisma.parkPartnership.count({ where: { ...where, status: 'PROPOSED' } }),
+        context.prisma.parkPartnership.count({ where: { ...where, status: 'COMPLETED' } }),
         context.prisma.parkPartnership.groupBy({
           by: ['country'],
           where,

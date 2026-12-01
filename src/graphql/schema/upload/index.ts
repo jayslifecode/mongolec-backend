@@ -11,6 +11,10 @@ export const uploadTypeDefs = gql`
 
   extend type Mutation {
     "Creates a pre-signed URL for a file upload."
-    createPresignedUploadUrl(fileType: String!): PresignedUrl!
+    createPresignedUploadUrl(
+      fileType: String!
+      "File size in bytes. When sent it is signed into the link, so the upload cannot be larger. Max 10 MB for images, 200 MB for video."
+      size: Int
+    ): PresignedUrl!
   }
 `;

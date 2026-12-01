@@ -1,6 +1,8 @@
 import { GraphQLContext } from '@/types';
 import { createLogger } from '@/utils/logger';
+import { clampLimit, safeOrderBy, safeDirection, maxLimitFor } from '@/utils/pagination';
 import { getLocalizedContent } from '@/libs/localization';
+import { optionalTenantScope } from '@/utils/tenant-scope';
 
 const logger = createLogger('NEWS_QUERIES');
 
@@ -14,11 +16,17 @@ export const newsQueries = {
    */
   getNewsArticles: async (_parent: any, args: any, context: GraphQLContext) => {
     try {
-      const { language = 'en', status, priority, categoryId, limit = 50, offset = 0 } = args;
+      const { language = 'en', status, priority, categoryId, offset = 0 } = args;
+      const limit = clampLimit(args.limit, 50, maxLimitFor(context));
 
       // Build where clause
-      const where: any = {};
-      if (status) where.status = status;
+      const scope = optionalTenantScope(context);
+      if (!scope) return [];
+
+      const where: any = { ...scope };
+      // Drafts are never public.
+      const effectiveStatus = context.user ? status : 'PUBLISHED';
+      if (effectiveStatus) where.status = effectiveStatus;
       if (priority) where.priority = priority;
       if (categoryId) where.categoryId = categoryId;
 
@@ -71,9 +79,11 @@ export const newsQueries = {
   getNewsArticleById: async (_parent: any, args: any, context: GraphQLContext) => {
     try {
       const { id, language = 'en' } = args;
+      const scope = optionalTenantScope(context);
+      if (!scope) return null;
 
-      const article = await context.prisma.newsArticle.findUnique({
-        where: { id },
+      const article = await context.prisma.newsArticle.findFirst({
+        where: { id, ...scope, ...(context.user ? {} : { status: 'PUBLISHED' }) },
         include: {
           category: true,
         },
@@ -116,7 +126,11 @@ export const newsQueries = {
     try {
       const { language = 'en' } = args;
 
+      const scope = optionalTenantScope(context);
+      if (!scope) return [];
+
       const categories = await context.prisma.newsCategory.findMany({
+        where: scope,
         orderBy: { name: 'asc' },
       });
 
@@ -141,8 +155,11 @@ export const newsQueries = {
     try {
       const { id, language = 'en' } = args;
 
-      const category = await context.prisma.newsCategory.findUnique({
-        where: { id },
+      const scope = optionalTenantScope(context);
+      if (!scope) return null;
+
+      const category = await context.prisma.newsCategory.findFirst({
+        where: { id, ...scope },
       });
 
       if (!category) return null;
