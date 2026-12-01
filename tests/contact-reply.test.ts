@@ -69,7 +69,8 @@ describe('replyToContactMessage', () => {
     expect(sent.html).toContain('Zed &lt;script&gt;');
     expect(sent.html).toContain('Line1<br/>Line2 &lt;img');
     expect(sent.html).not.toContain('<script>');
-    expect(sent.html).not.toContain('<img');
+    // The branded layout has its own logo <img>; what matters is that the sender's tag is escaped.
+    expect(sent.html).not.toContain('<img src=x');
     expect(sent.html).not.toContain('<b>bold</b>');
   });
 

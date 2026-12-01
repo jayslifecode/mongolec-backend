@@ -1,8 +1,13 @@
 import { GraphQLContext } from '@/types';
 import { GraphQLError } from 'graphql';
 import { createLogger } from '@/utils/logger';
+import { requireRole } from '@/utils/errors';
 
 const logger = createLogger('TENANT_MUTATIONS');
+
+// Tenants are whole organisations, so only a super admin may create, change or delete one.
+// Checked before the try blocks below, which turn every non-GraphQLError into a generic failure.
+const SUPER_ADMIN_ROLE = 'super_admin';
 
 /**
  * Validates that a slug follows kebab-case format (lowercase with hyphens)
@@ -54,13 +59,9 @@ export const tenantMutations = {
    * Validates slug format and uniqueness, initializes with default config
    */
   createTenant: async (_parent: any, args: any, context: GraphQLContext) => {
+    requireRole(context, SUPER_ADMIN_ROLE);
     try {
       const { input } = args;
-
-      // TODO: Add admin role check in production
-      // if (!context.user || !context.user.roles.includes('ADMIN')) {
-      //   throw new GraphQLError('Unauthorized: Admin access required');
-      // }
 
       // Validate required fields
       if (!input.name || input.name.trim().length === 0) {
@@ -158,13 +159,9 @@ export const tenantMutations = {
    * Allows updating name, slug, domain, isActive status, and config
    */
   updateTenant: async (_parent: any, args: any, context: GraphQLContext) => {
+    requireRole(context, SUPER_ADMIN_ROLE);
     try {
       const { id, input } = args;
-
-      // TODO: Add admin role check in production
-      // if (!context.user || !context.user.roles.includes('ADMIN')) {
-      //   throw new GraphQLError('Unauthorized: Admin access required');
-      // }
 
       // Check if tenant exists
       const existingTenant = await context.prisma.tenant.findUnique({
@@ -279,13 +276,9 @@ export const tenantMutations = {
    * Prevents deletion if tenant has existing users or products
    */
   deleteTenant: async (_parent: any, args: any, context: GraphQLContext) => {
+    requireRole(context, SUPER_ADMIN_ROLE);
     try {
       const { id } = args;
-
-      // TODO: Add admin role check in production
-      // if (!context.user || !context.user.roles.includes('ADMIN')) {
-      //   throw new GraphQLError('Unauthorized: Admin access required');
-      // }
 
       // Check if tenant exists
       const tenant = await context.prisma.tenant.findUnique({
