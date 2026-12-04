@@ -144,7 +144,7 @@ describe('validateAcceptanceInput', () => {
       'Please enter your street address.',
       'Please enter your city.',
       'Please enter your country.',
-      'Please enter your T-shirt size.',
+      'Please choose your T-shirt size.',
       'Please list any allergies or dietary restrictions (or "None").',
       'Please choose a rooming preference.',
       'Questions must be 5000 characters or fewer.',

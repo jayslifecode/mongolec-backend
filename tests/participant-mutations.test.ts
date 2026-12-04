@@ -118,18 +118,41 @@ describe('updateParticipant', () => {
     expect(context.prisma.$transaction).not.toHaveBeenCalled();
   });
 
-  it('replaces links atomically via a single transaction (delete-all + recreate)', async () => {
+  it('only changes the links that were added or removed, keeping each kept link’s role and year', async () => {
     const context = buildContext();
+    context.prisma.participantRally.findMany = jest
+      .fn()
+      .mockResolvedValue([{ rallyId: 'rally-owned-1' }, { rallyId: 'rally-dropped' }]);
+    context.prisma.rally.findMany.mockResolvedValue([
+      { id: 'rally-owned-1', startDate: new Date('2024-07-21T00:00:00Z') },
+      { id: 'rally-owned-2', startDate: new Date('2027-08-16T00:00:00Z') },
+    ]);
 
     await participantMutations.updateParticipant(
       null,
-      { id: 'rider-1', input: { rallyIds: ['rally-owned-1'] } },
+      { id: 'rider-1', input: { rallyIds: ['rally-owned-1', 'rally-owned-2'] } },
       context
     );
 
     expect(context.prisma.$transaction).toHaveBeenCalledTimes(1);
-    const ops = context.prisma.$transaction.mock.calls[0][0];
-    expect(ops).toHaveLength(2); // 1 deleteMany + 1 create
+    expect(context.prisma.participantRally.deleteMany).toHaveBeenCalledWith({
+      where: { participantId: 'rider-1', rallyId: { in: ['rally-dropped'] } },
+    });
+    expect(context.prisma.participantRally.create).toHaveBeenCalledTimes(1);
+    expect(context.prisma.participantRally.create).toHaveBeenCalledWith({
+      data: { participantId: 'rider-1', rallyId: 'rally-owned-2', year: 2027 },
+    });
+  });
+
+  it('leaves links alone when the rallies did not change', async () => {
+    const context = buildContext();
+    context.prisma.participantRally.findMany = jest.fn().mockResolvedValue([{ rallyId: 'rally-owned-1' }]);
+    context.prisma.rally.findMany.mockResolvedValue([{ id: 'rally-owned-1', startDate: null }]);
+
+    await participantMutations.updateParticipant(null, { id: 'rider-1', input: { rallyIds: ['rally-owned-1'] } }, context);
+
+    expect(context.prisma.participantRally.deleteMany).not.toHaveBeenCalled();
+    expect(context.prisma.participantRally.create).not.toHaveBeenCalled();
   });
 
   it('throws Participant not found for an unknown id', async () => {

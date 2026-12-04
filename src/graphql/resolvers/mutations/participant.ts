@@ -64,16 +64,21 @@ async function uniqueSlug(
   }
 }
 
-/** Throws unless every rallyId belongs to this tenant. */
+interface OwnedRally {
+  id: string;
+  startDate: Date | null;
+}
+
+/** Throws unless every rallyId belongs to this tenant; returns those rallies. */
 async function assertRallyIdsBelongToTenant(
   context: GraphQLContext,
   tenantId: string,
   rallyIds: string[]
-): Promise<void> {
-  if (rallyIds.length === 0) return;
-  const owned = await context.prisma.rally.findMany({
+): Promise<OwnedRally[]> {
+  if (rallyIds.length === 0) return [];
+  const owned: OwnedRally[] = await context.prisma.rally.findMany({
     where: { id: { in: rallyIds }, tenantId, deletedAt: null },
-    select: { id: true },
+    select: { id: true, startDate: true },
   });
   const ownedIds = new Set(owned.map(r => r.id));
   const foreign = rallyIds.filter(id => !ownedIds.has(id));
@@ -84,19 +89,38 @@ async function assertRallyIdsBelongToTenant(
       400
     );
   }
+  return owned;
 }
 
-/** Replaces a participant's rally links atomically: delete all, recreate from `rallyIds`. */
-async function replaceRallyLinks(
-  context: GraphQLContext,
-  participantId: string,
-  rallyIds: string[]
-): Promise<void> {
+function startYear(startDate: Date | null): number | null {
+  if (!startDate) return null;
+  const year = new Date(startDate).getUTCFullYear();
+  return Number.isNaN(year) ? null : year;
+}
+
+/**
+ * Sets a participant's rally links to exactly `rallies` in one transaction. Only added and
+ * removed links change, so a kept link keeps its role and year (they used to be wiped on every
+ * rider save).
+ */
+async function syncRallyLinks(context: GraphQLContext, participantId: string, rallies: OwnedRally[]): Promise<void> {
+  const current: { rallyId: string }[] = await context.prisma.participantRally.findMany({
+    where: { participantId },
+    select: { rallyId: true },
+  });
+  const wanted = new Set(rallies.map(r => r.id));
+  const linked = new Set(current.map(link => link.rallyId));
+  const removed = [...linked].filter(rallyId => !wanted.has(rallyId));
+  const added = rallies.filter(rally => !linked.has(rally.id));
+  if (removed.length === 0 && added.length === 0) return;
+
   await context.prisma.$transaction([
-    context.prisma.participantRally.deleteMany({ where: { participantId } }),
-    ...rallyIds.map(rallyId =>
+    ...(removed.length > 0
+      ? [context.prisma.participantRally.deleteMany({ where: { participantId, rallyId: { in: removed } } })]
+      : []),
+    ...added.map(rally =>
       context.prisma.participantRally.create({
-        data: { participantId, rallyId },
+        data: { participantId, rallyId: rally.id, year: startYear(rally.startDate) },
       })
     ),
   ]);
@@ -165,9 +189,10 @@ export const participantMutations = {
     });
     if (!existing) throw new AppError('Participant not found', ErrorType.NOT_FOUND, 404);
 
-    if (input.rallyIds !== undefined) {
-      await assertRallyIdsBelongToTenant(context, tenantId as string, input.rallyIds);
-    }
+    const linkedRallies =
+      input.rallyIds !== undefined
+        ? await assertRallyIdsBelongToTenant(context, tenantId as string, input.rallyIds)
+        : null;
 
     const slug =
       input.slug !== undefined
@@ -189,8 +214,8 @@ export const participantMutations = {
       },
     });
 
-    if (input.rallyIds !== undefined) {
-      await replaceRallyLinks(context, id, input.rallyIds);
+    if (linkedRallies) {
+      await syncRallyLinks(context, id, linkedRallies);
     }
 
     return context.prisma.participant.findUnique({

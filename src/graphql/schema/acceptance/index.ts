@@ -23,6 +23,17 @@ export const acceptanceSchema = gql`
     # We already hold a photo or bio for this rider, so "use my past photo and bio" is offered.
     hasPastProfile: Boolean!
     pastPhoto: String
+    # The acceptance letter filled in for this rider and rally (RenderedAcceptanceLetter):
+    # wording, which Details fields to ask, and the team's own questions.
+    letter: JSON!
+  }
+
+  # The tenant's editable acceptance letter (AcceptanceLetterTemplate JSON).
+  type AcceptanceLetterTemplateResult {
+    template: JSON!
+    defaults: JSON!
+    isDefault: Boolean!
+    updatedAt: DateTime
   }
 
   type RallyAcceptance {
@@ -41,6 +52,8 @@ export const acceptanceSchema = gql`
     roomingPreference: String!
     roommatePreference: String
     questions: String
+    # [{ id, label, answer }] for the team's own questions, as asked when the rider submitted
+    customAnswers: JSON
     hasPassport: Boolean!
     passportFileName: String
     submittedAt: DateTime!
@@ -82,13 +95,16 @@ export const acceptanceSchema = gql`
     usePastPhotoAndBio: Boolean!
     photo: AcceptanceFileInput
     bio: String
-    shippingAddress: AcceptanceAddressInput!
-    tshirtSize: String!
-    dietaryRestrictions: String!
-    roomingPreference: String!
+    # Null when the team switched the field off in the acceptance letter settings
+    shippingAddress: AcceptanceAddressInput
+    tshirtSize: String
+    dietaryRestrictions: String
+    roomingPreference: String
     roommatePreference: String
     passport: AcceptanceFileInput
     questions: String
+    # { [questionId]: string | [string] | boolean }
+    customAnswers: JSON
     honeypot: String
   }
 
@@ -103,6 +119,9 @@ export const acceptanceSchema = gql`
     getAcceptanceInvite(token: String!): AcceptanceInvite
     # Admin: download the passport copy
     getAcceptancePassport(applicationId: ID!): AcceptanceFile
+    # Admin: the editable acceptance letter, and a preview filled in for a rally
+    getAcceptanceLetterTemplate: AcceptanceLetterTemplateResult!
+    previewAcceptanceLetter(rallyId: ID!, template: JSON): JSON!
   }
 
   extend type Mutation {
@@ -110,5 +129,10 @@ export const acceptanceSchema = gql`
     submitAcceptance(input: SubmitAcceptanceInput!): SubmitAcceptanceResponse!
     # Admin: make sure an approved application has a link (returns the full URL)
     ensureAcceptanceLink(applicationId: ID!): String!
+    # Admin: edit or reset the acceptance letter (wording, amounts placeholders, form questions)
+    updateAcceptanceLetterTemplate(template: JSON!): AcceptanceLetterTemplateResult!
+    resetAcceptanceLetterTemplate: AcceptanceLetterTemplateResult!
+    # Admin: email an approved rider their acceptance link again
+    resendAcceptanceInvite(applicationId: ID!): Boolean!
   }
 `;

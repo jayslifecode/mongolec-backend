@@ -7,6 +7,7 @@ import {
   RallyAcceptanceFields,
   RallyApplicationFields,
 } from './acceptance';
+import { acceptanceLetterMutations, acceptanceLetterQueries } from './acceptance-letter';
 
 // Import queries
 import { authQueries } from './queries/auth';
@@ -50,6 +51,7 @@ import { newsletterMutations } from './mutations/newsletter';
 import { teamMutations } from './mutations/team';
 import { rangerMutations } from './mutations/ranger';
 import { participantMutations } from './mutations/participant';
+import { rallyRiderMutations } from './mutations/rally-riders';
 import { paymentQueries } from './queries/payment';
 import { paymentMutations } from './mutations/payment';
 import { emailCampaignQueries } from './queries/email-campaign';
@@ -248,6 +250,7 @@ export const resolvers = {
     ...participantQueries,
     ...paymentQueries,
     ...acceptanceQueries,
+    ...acceptanceLetterQueries,
     ...emailCampaignQueries,
   },
 
@@ -274,8 +277,10 @@ export const resolvers = {
     ...teamMutations,
     ...rangerMutations,
     ...participantMutations,
+    ...rallyRiderMutations,
     ...paymentMutations,
     ...acceptanceMutations,
+    ...acceptanceLetterMutations,
     ...emailCampaignMutations,
     ...contactReplyMutations,
   },

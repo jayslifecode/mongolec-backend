@@ -71,6 +71,7 @@ function buildContext({ app = application(), participant = null as any, user = u
     },
     participantRally: { upsert: jest.fn().mockResolvedValue({}) },
     rally: { update: jest.fn().mockResolvedValue({}) },
+    setting: { findUnique: jest.fn().mockResolvedValue(null) },
   };
   prisma.$transaction = jest.fn().mockImplementation((fn: any) => fn(prisma));
   return { prisma, tenant: { id: 'tenant-1' }, user, req: { ip: '1.2.3.4', headers: { 'user-agent': 'jest' } } } as any;
@@ -159,7 +160,7 @@ describe('submitAcceptance (public)', () => {
     const ctx = buildContext();
     await expect(
       acceptanceMutations.submitAcceptance(null, { input: submission({ agreedToLiability: false, tshirtSize: '' }) }, ctx)
-    ).rejects.toThrow('Please agree to the liability agreement. Please enter your T-shirt size.');
+    ).rejects.toThrow('Please agree to the liability agreement. Please choose your T-shirt size.');
     expect(ctx.prisma.rallyAcceptance.create).not.toHaveBeenCalled();
   });
 
@@ -254,7 +255,7 @@ describe('admin-only acceptance access', () => {
   it('ensureAcceptanceLink returns the full link for an approved application', async () => {
     const ctx = buildContext({ user: ADMIN });
     const url = await acceptanceMutations.ensureAcceptanceLink(null, { applicationId: 'app-1' }, ctx);
-    expect(url).toBe(`https://rally-for-rangers-website.vercel.app/acceptance/${TOKEN}`);
+    expect(url).toBe(`https://rallyforrangers.org/acceptance/${TOKEN}`);
   });
 
   it('ensureAcceptanceLink refuses anonymous callers and unapproved applications', async () => {

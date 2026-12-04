@@ -64,6 +64,10 @@ export const participantSchema = gql`
     createParticipant(input: CreateParticipantInput!): Participant!
     updateParticipant(id: ID!, input: UpdateParticipantInput!): Participant!
     deleteParticipant(id: ID!): Boolean!
+    # A rally's rider list: add riders who already have a profile (year = rally start year,
+    # role defaults to "Rider"; riders already on the rally are skipped) or remove one.
+    addRidersToRally(rallyId: ID!, participantIds: [ID!]!, role: String): Rally!
+    removeRiderFromRally(rallyId: ID!, participantId: ID!): Rally!
   }
 
   input CreateParticipantInput {
