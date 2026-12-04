@@ -1165,6 +1165,8 @@ model RallyAcceptance {
   roomingPreference  String           // TWIN | SINGLE
   roommatePreference String?
   questions          String?          @db.Text
+  // [{id, label, answer}] for the team's own questions in the editable letter (2026-12-04)
+  customAnswers      Json?
 
   passportFileName   String?
   passportMimeType   String?

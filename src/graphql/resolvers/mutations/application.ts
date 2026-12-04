@@ -7,10 +7,9 @@ import {
 } from '@/libs/email-templates/application';
 import { createLogger } from '@/utils/logger';
 import { assertCanManageApplications, canManageApplications } from '@/utils/application-access';
-import { acceptanceUrl, generateAcceptanceToken } from '@/libs/acceptance';
+import { generateAcceptanceToken } from '@/libs/acceptance';
+import { sendAcceptanceInvite } from '@/libs/acceptance/invite-email';
 import { syncConfirmedRider } from '@/libs/acceptance/confirm';
-import { getRfrSiteUrl } from '@/libs/acceptance/site';
-import { acceptanceInviteEmail } from '@/libs/email-templates/acceptance';
 
 const logger = createLogger('APPLICATION_MUTATIONS');
 
@@ -19,22 +18,6 @@ function getClientIp(context: any): string {
 }
 
 const ACCEPTANCE_MISSING = 'The acceptance letter has not been received yet.';
-
-/** Emails an approved rider their private acceptance-letter link (no-op until email is configured). */
-async function sendAcceptanceInvite(
-  application: { firstName: string; email: string; acceptanceToken: string | null },
-  rally: { title: unknown; slug: string }
-): Promise<void> {
-  if (!application.acceptanceToken) return;
-  const rallyTitle = (rally.title as { en?: string } | undefined)?.en || rally.slug;
-  const template = acceptanceInviteEmail({
-    firstName: application.firstName,
-    rallyTitle,
-    acceptanceUrl: acceptanceUrl(getRfrSiteUrl(), application.acceptanceToken),
-  });
-  const result = await sendEmail({ to: application.email, ...template });
-  if (!result.sent) logger.info('Acceptance invite not sent', { reason: result.reason });
-}
 
 /** Fire-and-forget team email; a template or send problem never fails the (saved) application. */
 function notifyTeamOfApplication(data: AdminApplicationEmailData): void {

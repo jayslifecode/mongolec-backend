@@ -10,6 +10,10 @@ import {
   type SubmitAcceptanceInput,
 } from '@/libs/acceptance';
 import { getRfrSiteUrl } from '@/libs/acceptance/site';
+import { customAnswersSnapshot } from '@/libs/acceptance/validate';
+import { loadLetterTemplate } from '@/libs/acceptance/letter-store';
+import { letterValues, renderLetter } from '@/libs/acceptance/letter-render';
+import type { DetailsConfig } from '@/libs/acceptance/letter-template';
 import { deleteAcceptancePhoto, uploadAcceptancePhoto } from '@/libs/acceptance/storage';
 import { sendEmail, getAdminNotifyEmail } from '@/libs/email';
 import { adminAcceptanceReceivedEmail } from '@/libs/email-templates/acceptance';
@@ -43,6 +47,7 @@ const ACCEPTANCE_SELECT = {
   roomingPreference: true,
   roommatePreference: true,
   questions: true,
+  customAnswers: true,
   passportFileName: true,
   submittedAt: true,
 };
@@ -99,6 +104,7 @@ export const acceptanceQueries = {
     // Once the letter is in (or the rider is confirmed), the link only says so: no email or photo.
     const isDone = Boolean(application.acceptance) || application.status !== SUBMITTABLE_STATUS;
     const participant = isDone ? null : await findPastProfile(context, application);
+    const { template } = await loadLetterTemplate(context.prisma, application.tenantId);
     return {
       firstName: application.firstName,
       lastName: application.lastName,
@@ -112,6 +118,7 @@ export const acceptanceQueries = {
       alreadySubmitted: isDone,
       hasPastProfile: hasProfile(participant),
       pastPhoto: participant?.photo ?? null,
+      letter: renderLetter(template, letterValues(application.rally, application.firstName)),
     };
   },
 
@@ -142,6 +149,32 @@ async function notifyTeam(input: SubmitAcceptanceInput, rallyTitle: string): Pro
   if (!result.sent) logger.info('Acceptance notification not sent', { reason: result.reason });
 }
 
+/**
+ * The built-in Details answers as stored. A field the team switched off is stored empty
+ * (the columns are NOT NULL); optional ones become null.
+ */
+function detailColumns(input: SubmitAcceptanceInput, details: DetailsConfig) {
+  const address = input.shippingAddress;
+  return {
+    shippingAddress:
+      details.shippingAddress.enabled && address
+        ? {
+            street: address.street.trim(),
+            street2: trimmedOrNull(address.street2),
+            city: address.city.trim(),
+            state: trimmedOrNull(address.state),
+            postalCode: trimmedOrNull(address.postalCode),
+            country: address.country.trim(),
+          }
+        : {},
+    tshirtSize: details.tshirtSize.enabled ? (input.tshirtSize ?? '').trim() : '',
+    dietaryRestrictions: details.dietaryRestrictions.enabled ? (input.dietaryRestrictions ?? '').trim() : '',
+    roomingPreference: details.roomingPreference.enabled ? input.roomingPreference ?? '' : '',
+    roommatePreference: details.roommatePreference.enabled ? trimmedOrNull(input.roommatePreference) : null,
+    questions: details.questions.enabled ? trimmedOrNull(input.questions) : null,
+  };
+}
+
 export const acceptanceMutations = {
   submitAcceptance: async (_: unknown, { input }: { input: SubmitAcceptanceInput }, context: any) => {
     if (input.honeypot) return { success: true, message: SUCCESS_MESSAGE };
@@ -153,14 +186,17 @@ export const acceptanceMutations = {
     if (application.acceptance) throw new Error(ALREADY_SUBMITTED);
 
     const participant = await findPastProfile(context, application);
-    const errors = validateAcceptanceInput(input, { hasPastProfile: hasProfile(participant) });
+    const { template: letter } = await loadLetterTemplate(context.prisma, application.tenantId);
+    const errors = validateAcceptanceInput(input, { hasPastProfile: hasProfile(participant), letter });
     if (errors.length > 0) throw new Error(errors.join(' '));
 
     const reusePast = input.usePastPhotoAndBio;
     const photo = !reusePast && input.photo ? decodeAcceptanceFile(input.photo, ACCEPTANCE_PHOTO_POLICY) : null;
-    const passport = input.passport ? decodeAcceptanceFile(input.passport, ACCEPTANCE_PASSPORT_POLICY) : null;
+    const passport =
+      letter.details.passport.enabled && input.passport ? decodeAcceptanceFile(input.passport, ACCEPTANCE_PASSPORT_POLICY) : null;
     const photoUrl = photo ? await uploadAcceptancePhoto(photo, riderSlug(input.firstName, input.lastName)) : null;
-    const address = input.shippingAddress;
+    const details = detailColumns(input, letter.details);
+    const customAnswers = customAnswersSnapshot(letter.customQuestions, input.customAnswers);
 
     try {
       await context.prisma.rallyAcceptance.create({
@@ -175,19 +211,8 @@ export const acceptanceMutations = {
           usePastPhotoAndBio: reusePast,
           photoUrl,
           bio: reusePast ? null : trimmedOrNull(input.bio),
-          shippingAddress: {
-            street: address.street.trim(),
-            street2: trimmedOrNull(address.street2),
-            city: address.city.trim(),
-            state: trimmedOrNull(address.state),
-            postalCode: trimmedOrNull(address.postalCode),
-            country: address.country.trim(),
-          },
-          tshirtSize: input.tshirtSize.trim(),
-          dietaryRestrictions: input.dietaryRestrictions.trim(),
-          roomingPreference: input.roomingPreference,
-          roommatePreference: trimmedOrNull(input.roommatePreference),
-          questions: trimmedOrNull(input.questions),
+          ...details,
+          customAnswers: customAnswers.length > 0 ? customAnswers : undefined,
           passportFileName: passport?.fileName ?? null,
           passportMimeType: passport?.mimeType ?? null,
           passportData: passport?.buffer ?? null,
