@@ -1,4 +1,14 @@
-import { mergeWithDefaults, DEFAULT_ACCEPTANCE_TEMPLATE, type AcceptanceLetterTemplate } from './letter-template';
+import {
+  mergeWithDefaults,
+  DEFAULT_ACCEPTANCE_TEMPLATE,
+  type AcceptanceLetterTemplate,
+} from './letter-template';
+import {
+  deleteTenantSetting,
+  readTenantSetting,
+  writeTenantSetting,
+  type SettingsClient,
+} from '@/libs/settings/tenant-setting';
 
 /** The tenant's acceptance letter lives in `settings` under this key; no row = the default. */
 export const LETTER_SETTING_KEY = 'rfr.acceptance-letter';
@@ -9,18 +19,11 @@ export interface StoredLetterTemplate {
   updatedAt: Date | null;
 }
 
-interface SettingsClient {
-  setting: {
-    findUnique: (args: any) => Promise<{ value: unknown; updatedAt: Date } | null>;
-    upsert: (args: any) => Promise<{ value: unknown; updatedAt: Date }>;
-    deleteMany: (args: any) => Promise<unknown>;
-  };
-}
-
-const whereKey = (tenantId: string) => ({ key_tenantId: { key: LETTER_SETTING_KEY, tenantId } });
-
-export async function loadLetterTemplate(prisma: SettingsClient, tenantId: string): Promise<StoredLetterTemplate> {
-  const row = await prisma.setting.findUnique({ where: whereKey(tenantId) });
+export async function loadLetterTemplate(
+  prisma: SettingsClient,
+  tenantId: string
+): Promise<StoredLetterTemplate> {
+  const row = await readTenantSetting(prisma, LETTER_SETTING_KEY, tenantId);
   if (!row) return { template: DEFAULT_ACCEPTANCE_TEMPLATE, isDefault: true, updatedAt: null };
   return { template: mergeWithDefaults(row.value), isDefault: false, updatedAt: row.updatedAt };
 }
@@ -31,22 +34,19 @@ export async function saveLetterTemplate(
   tenantId: string,
   template: AcceptanceLetterTemplate
 ): Promise<StoredLetterTemplate> {
-  const row = await prisma.setting.upsert({
-    where: whereKey(tenantId),
-    create: {
-      key: LETTER_SETTING_KEY,
-      tenantId,
-      value: template,
-      type: 'JSON',
-      description: 'Rally for Rangers acceptance letter (wording and form questions)',
-      isPublic: false,
-    },
-    update: { value: template },
+  const row = await writeTenantSetting(prisma, {
+    key: LETTER_SETTING_KEY,
+    tenantId,
+    value: template,
+    description: 'Rally for Rangers acceptance letter (wording and form questions)',
   });
   return { template: mergeWithDefaults(row.value), isDefault: false, updatedAt: row.updatedAt };
 }
 
-export async function resetLetterTemplate(prisma: SettingsClient, tenantId: string): Promise<StoredLetterTemplate> {
-  await prisma.setting.deleteMany({ where: { key: LETTER_SETTING_KEY, tenantId } });
+export async function resetLetterTemplate(
+  prisma: SettingsClient,
+  tenantId: string
+): Promise<StoredLetterTemplate> {
+  await deleteTenantSetting(prisma, LETTER_SETTING_KEY, tenantId);
   return { template: DEFAULT_ACCEPTANCE_TEMPLATE, isDefault: true, updatedAt: null };
 }

@@ -8,6 +8,7 @@ import {
   RallyApplicationFields,
 } from './acceptance';
 import { acceptanceLetterMutations, acceptanceLetterQueries } from './acceptance-letter';
+import { applicationEmailMutations, applicationEmailQueries } from './application-emails';
 
 // Import queries
 import { authQueries } from './queries/auth';
@@ -251,6 +252,7 @@ export const resolvers = {
     ...paymentQueries,
     ...acceptanceQueries,
     ...acceptanceLetterQueries,
+    ...applicationEmailQueries,
     ...emailCampaignQueries,
   },
 
@@ -281,6 +283,7 @@ export const resolvers = {
     ...paymentMutations,
     ...acceptanceMutations,
     ...acceptanceLetterMutations,
+    ...applicationEmailMutations,
     ...emailCampaignMutations,
     ...contactReplyMutations,
   },

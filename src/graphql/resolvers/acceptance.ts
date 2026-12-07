@@ -15,7 +15,8 @@ import { loadLetterTemplate } from '@/libs/acceptance/letter-store';
 import { letterValues, renderLetter } from '@/libs/acceptance/letter-render';
 import type { DetailsConfig } from '@/libs/acceptance/letter-template';
 import { deleteAcceptancePhoto, uploadAcceptancePhoto } from '@/libs/acceptance/storage';
-import { sendEmail, getAdminNotifyEmail } from '@/libs/email';
+import { sendEmail } from '@/libs/email';
+import { emailSettingsForSending, teamAlertRecipients } from '@/libs/application-emails/settings-store';
 import { adminAcceptanceReceivedEmail } from '@/libs/email-templates/acceptance';
 import { assertSubmissionAllowed } from '@/middleware/submission-throttle';
 import { assertCanManageApplications, canManageApplications } from '@/utils/application-access';
@@ -138,14 +139,15 @@ export const acceptanceQueries = {
   },
 };
 
-async function notifyTeam(input: SubmitAcceptanceInput, rallyTitle: string): Promise<void> {
+async function notifyTeam(context: any, tenantId: string, input: SubmitAcceptanceInput, rallyTitle: string): Promise<void> {
   const template = adminAcceptanceReceivedEmail({
     firstName: input.firstName.trim(),
     lastName: input.lastName.trim(),
     email: input.email.trim(),
     rallyTitle,
   });
-  const result = await sendEmail({ to: getAdminNotifyEmail(), ...template, replyTo: input.email.trim() });
+  const recipients = teamAlertRecipients(await emailSettingsForSending(context.prisma, tenantId));
+  const result = await sendEmail({ to: recipients, ...template, replyTo: input.email.trim() });
   if (!result.sent) logger.info('Acceptance notification not sent', { reason: result.reason });
 }
 
@@ -227,7 +229,7 @@ export const acceptanceMutations = {
       throw new Error('Something went wrong saving your acceptance letter. Please try again.');
     }
 
-    void notifyTeam(input, displayText(application.rally.title) || application.rally.slug);
+    void notifyTeam(context, application.tenantId, input, displayText(application.rally.title) || application.rally.slug);
     return { success: true, message: SUCCESS_MESSAGE };
   },
 

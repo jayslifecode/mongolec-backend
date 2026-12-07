@@ -76,7 +76,7 @@ export const acceptanceLetterMutations = {
     if (application.acceptance) throw new ValidationError('This rider has already sent in their acceptance letter.');
     if (!application.acceptanceToken) throw new ValidationError('This application has no acceptance link yet. Approve it again first.');
 
-    const result = await sendAcceptanceInvite(application, application.rally);
+    const result = await sendAcceptanceInvite(context.prisma, application, application.rally);
     if (!result?.sent) throw new ValidationError('The email could not be sent. Copy the link and send it yourself.');
     logger.info('Acceptance invite resent', { applicationId, userId: context.user?.id });
     return true;
