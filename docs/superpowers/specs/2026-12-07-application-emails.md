@@ -44,6 +44,17 @@ sendApplicationToTeam(applicationId: ID!, to: [String!]!, note: String): SendApp
   application (same table as the team alert, plus birthdate, address, dietary, social, video, emergency
   email) with "Sent by <admin name>" and the note; reply-to = the admin's email. Fails loudly if not sent.
 
+## Safeguards (review follow-ups)
+- The automatic new-application alert carries every answer (birthdate, address, video, dietary, social,
+  future rallies, emergency email), like the old Jotform emails the manager asked for ("like before").
+- A team alert refused for the saved addresses (one typo makes Resend refuse the email) is re-sent to
+  `getAdminNotifyEmail()`; failures are logged as errors.
+- Addresses need a letters-only TLD of 2+ characters; lists longer than 100 are refused unread.
+- Subjects and preview lines are one line (applicant names may contain line breaks).
+- Saved settings are validated again before sending; invalid ones fall back to the defaults.
+- `sendApplicationToTeam`: 30 sends per admin per hour; recipients are logged.
+- Changing (or resetting) the alert addresses emails the previous recipients where alerts go now.
+
 ## Admin
 - New page **Application emails** (RFR section, next to Acceptance letter): alert recipients list,
   the two editable emails with a rendered preview (sandboxed iframe), Save / Restore defaults.

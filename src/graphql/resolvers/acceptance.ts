@@ -15,8 +15,8 @@ import { loadLetterTemplate } from '@/libs/acceptance/letter-store';
 import { letterValues, renderLetter } from '@/libs/acceptance/letter-render';
 import type { DetailsConfig } from '@/libs/acceptance/letter-template';
 import { deleteAcceptancePhoto, uploadAcceptancePhoto } from '@/libs/acceptance/storage';
-import { sendEmail } from '@/libs/email';
 import { emailSettingsForSending, teamAlertRecipients } from '@/libs/application-emails/settings-store';
+import { sendTeamAlert } from '@/libs/application-emails/team-alert';
 import { adminAcceptanceReceivedEmail } from '@/libs/email-templates/acceptance';
 import { assertSubmissionAllowed } from '@/middleware/submission-throttle';
 import { assertCanManageApplications, canManageApplications } from '@/utils/application-access';
@@ -147,8 +147,7 @@ async function notifyTeam(context: any, tenantId: string, input: SubmitAcceptanc
     rallyTitle,
   });
   const recipients = teamAlertRecipients(await emailSettingsForSending(context.prisma, tenantId));
-  const result = await sendEmail({ to: recipients, ...template, replyTo: input.email.trim() });
-  if (!result.sent) logger.info('Acceptance notification not sent', { reason: result.reason });
+  await sendTeamAlert(recipients, template, input.email.trim());
 }
 
 /**
@@ -229,7 +228,9 @@ export const acceptanceMutations = {
       throw new Error('Something went wrong saving your acceptance letter. Please try again.');
     }
 
-    void notifyTeam(context, application.tenantId, input, displayText(application.rally.title) || application.rally.slug);
+    void notifyTeam(context, application.tenantId, input, displayText(application.rally.title) || application.rally.slug).catch(
+      (error: unknown) => logger.error('Acceptance notification failed', error instanceof Error ? error : undefined)
+    );
     return { success: true, message: SUCCESS_MESSAGE };
   },
 

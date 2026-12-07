@@ -10,6 +10,7 @@ import {
   APPLICATION_EMAILS_SETTING_KEY,
   DEFAULT_APPLICATION_EMAIL_SETTINGS,
   mergeEmailSettingsWithDefaults,
+  validateApplicationEmailSettings,
   type ApplicationEmailSettings,
 } from './email-settings';
 
@@ -50,7 +51,16 @@ export async function emailSettingsForSending(
 ): Promise<ApplicationEmailSettings> {
   if (!tenantId) return DEFAULT_APPLICATION_EMAIL_SETTINGS;
   try {
-    return (await loadApplicationEmailSettings(prisma, tenantId)).settings;
+    const stored = await loadApplicationEmailSettings(prisma, tenantId);
+    if (stored.isDefault) return stored.settings;
+    // Saved settings were checked on save; check again so a hand-edited row never sends a broken email.
+    const { settings, errors } = validateApplicationEmailSettings(stored.settings);
+    if (settings) return settings;
+    logger.error('Saved application email settings are not valid; using the defaults', undefined, {
+      tenantId,
+      errors,
+    });
+    return DEFAULT_APPLICATION_EMAIL_SETTINGS;
   } catch (error: unknown) {
     logger.error(
       'Could not read the application email settings; using the defaults',

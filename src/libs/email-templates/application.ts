@@ -1,4 +1,4 @@
-import { adminUrl, escapeHtml, readableAnswer, renderButton, renderDetailsTable, renderEmailLayout } from './shared';
+import { adminUrl, escapeHtml, oneLine, readableAnswer, renderButton, renderDetailsTable, renderEmailLayout } from './shared';
 
 export interface ApplicationEmailData {
   firstName: string;
@@ -105,11 +105,12 @@ function applicationDetailRows(data: AdminApplicationEmailData): Array<readonly 
 }
 
 export function adminApplicationNotificationEmail(data: AdminApplicationEmailData): EmailTemplate {
-  const fullName = `${data.firstName} ${data.lastName}`.trim();
+  const fullName = oneLine(`${data.firstName} ${data.lastName}`);
+  const rallyTitle = oneLine(data.rallyTitle);
   return {
-    subject: `New rally application: ${fullName} for ${data.rallyTitle}`,
+    subject: `New rally application: ${fullName} for ${rallyTitle}`,
     html: renderEmailLayout({
-      preheading: `New application from ${fullName} for ${data.rallyTitle}`,
+      preheading: `New application from ${fullName} for ${rallyTitle}`,
       bodyHtml: `
         <h1 style="font-size:20px;margin:0 0 16px;">New Rally Application</h1>
         ${renderDetailsTable(applicationDetailRows(data))}
@@ -127,21 +128,46 @@ export interface SentToTeamOptions {
 
 /** An application a team admin chose to email to colleagues (who may not use the admin). */
 export function applicationForTeamEmail(data: AdminApplicationEmailData, { sentBy, note }: SentToTeamOptions): EmailTemplate {
-  const fullName = `${data.firstName} ${data.lastName}`.trim();
+  const fullName = oneLine(`${data.firstName} ${data.lastName}`);
+  const rallyTitle = oneLine(data.rallyTitle);
   const trimmedNote = (note ?? '').trim();
   const noteHtml = trimmedNote
     ? `<p style="margin:0 0 16px;padding:12px 14px;background-color:#f5f0e8;border-radius:6px;white-space:pre-line;">${escapeHtml(trimmedNote)}</p>`
     : '';
   return {
-    subject: `Rally application: ${fullName} for ${data.rallyTitle}`,
+    subject: `Rally application: ${fullName} for ${rallyTitle}`,
     html: renderEmailLayout({
-      preheading: `${sentBy} shared ${fullName}'s application for ${data.rallyTitle}`,
+      preheading: oneLine(`${sentBy} shared ${fullName}'s application for ${rallyTitle}`),
       bodyHtml: `
         <h1 style="font-size:20px;margin:0 0 8px;">Rally Application</h1>
         <p style="margin:0 0 16px;color:#6b5d52;">Sent by ${escapeHtml(sentBy)} from the Rally for Rangers admin.</p>
         ${noteHtml}
         ${renderDetailsTable(applicationDetailRows(data))}
         ${renderButton('Open in the admin', adminUrl(`/applications/${data.id}`))}
+      `,
+    }),
+  };
+}
+
+export interface AlertRecipientsChangedData {
+  changedBy: string;
+  /** Where alerts go from now on (the default team address when none are saved). */
+  newRecipients: string[];
+}
+
+/** To the addresses that used to get the alerts, so a change of where applicants' details go is never silent. */
+export function alertRecipientsChangedEmail({ changedBy, newRecipients }: AlertRecipientsChangedData): EmailTemplate {
+  const list = newRecipients.join(', ');
+  return {
+    subject: oneLine(`Application alerts now go to ${list}`),
+    html: renderEmailLayout({
+      preheading: oneLine(`${changedBy} changed where application alerts are sent`),
+      bodyHtml: `
+        <h1 style="font-size:20px;margin:0 0 16px;">Application alerts moved</h1>
+        <p>${escapeHtml(changedBy)} changed where Rally for Rangers application alerts are sent.</p>
+        <p>New applications and acceptance letters are now emailed to: <strong>${escapeHtml(list)}</strong>.</p>
+        <p>If you did not expect this, check <em>Application emails</em> in the admin.</p>
+        ${renderButton('Open Application emails', adminUrl('/application-emails'))}
       `,
     }),
   };

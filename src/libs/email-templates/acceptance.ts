@@ -1,4 +1,4 @@
-import { escapeHtml, renderEmailLayout } from './shared';
+import { escapeHtml, oneLine, renderEmailLayout } from './shared';
 import type { EmailTemplate } from './application';
 
 export interface AcceptanceReceivedEmailData {
@@ -15,9 +15,9 @@ export function adminAcceptanceReceivedEmail(data: AcceptanceReceivedEmailData):
   const email = escapeHtml(data.email);
 
   return {
-    subject: `Acceptance letter received: ${data.firstName} ${data.lastName} (${data.rallyTitle})`,
+    subject: oneLine(`Acceptance letter received: ${data.firstName} ${data.lastName} (${data.rallyTitle})`),
     html: renderEmailLayout({
-      preheading: `${fullName} submitted their acceptance letter for ${data.rallyTitle}`,
+      preheading: oneLine(`${data.firstName} ${data.lastName} submitted their acceptance letter for ${data.rallyTitle}`),
       bodyHtml: `
         <h1 style="font-size:20px;margin:0 0 16px;">Acceptance Letter Received</h1>
         <p><strong>Rally:</strong> ${rallyTitle}</p>

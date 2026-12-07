@@ -75,7 +75,10 @@ const LIMITS = {
   signOff: 300,
   buttonLabel: 60,
 } as const;
-const EMAIL_ADDRESS = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
+/** user@domain.tld with a letters-only top-level domain of 2+ characters; no spaces or <>,; */
+const EMAIL_ADDRESS = /^[^\s@,;<>]+@[^\s@,;<>]+\.[A-Za-z]{2,}$/;
+/** Longer lists are refused before they are read, so the error stays short. */
+const MAX_LIST_INPUT = 100;
 /** `{first_name}`-style names; braces around anything else are ordinary text. */
 export const PLACEHOLDER = /\{([a-z_]+)\}/g;
 
@@ -98,6 +101,9 @@ export function parseRecipientList(
     : typeof value === 'string'
       ? value.split(/[\s,;]+/)
       : [];
+  if (items.length > MAX_LIST_INPUT) {
+    return { recipients: [], errors: [`Add at most ${max} email addresses.`] };
+  }
   const recipients = [
     ...new Set(items.map(item => asText(item).trim().toLowerCase()).filter(Boolean)),
   ];

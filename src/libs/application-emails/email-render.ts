@@ -1,4 +1,9 @@
-import { escapeHtml, renderButton, renderEmailLayout } from '@/libs/email-templates/shared';
+import {
+  escapeHtml,
+  oneLine,
+  renderButton,
+  renderEmailLayout,
+} from '@/libs/email-templates/shared';
 import type { EmailTemplate } from '@/libs/email-templates/application';
 import { PLACEHOLDER, type EditableEmail, type InviteEmailText } from './email-settings';
 
@@ -16,7 +21,6 @@ function fill(text: string, values: Values): string {
 }
 
 const toHtml = (text: string): string => escapeHtml(text).replace(/\r?\n/g, '<br/>');
-const oneLine = (text: string): string => text.replace(/[\r\n]+/g, ' ').trim();
 
 function renderBody(text: EditableEmail, values: Values, extraHtml = ''): string {
   const paragraphs = text.paragraphs.map(p => `<p>${toHtml(fill(p, values))}</p>`).join('\n');

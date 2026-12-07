@@ -14,9 +14,14 @@ import {
   loadApplicationEmailSettings,
   resetApplicationEmailSettings,
   saveApplicationEmailSettings,
+  teamAlertRecipients,
   type StoredEmailSettings,
 } from '@/libs/application-emails/settings-store';
-import { applicationForTeamEmail } from '@/libs/email-templates/application';
+import {
+  alertRecipientsChangedEmail,
+  applicationForTeamEmail,
+} from '@/libs/email-templates/application';
+import { assertSubmissionAllowed } from '@/middleware/submission-throttle';
 import { assertCanManageApplications } from '@/utils/application-access';
 import { NotFoundError, ValidationError } from '@/utils/errors';
 import { createLogger } from '@/utils/logger';
@@ -28,6 +33,9 @@ import { createLogger } from '@/utils/logger';
 
 const logger = createLogger('APPLICATION_EMAILS');
 const MAX_NOTE_LENGTH = 2000;
+/** Sends of applications to colleagues allowed per admin per hour (keeps it a team tool, not a mail cannon). */
+export const SEND_TO_TEAM_LIMIT_PER_HOUR = 30;
+const HOUR_SECONDS = 3600;
 const SAMPLE = {
   firstName: 'Alex',
   lastName: 'Rider',
@@ -67,6 +75,44 @@ function displayName(user: {
   );
 }
 
+const sameList = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((item, i) => item === b[i]);
+
+/**
+ * When the alert addresses change, the addresses that used to get the alerts are told where they
+ * go now, so applicants' details are never redirected silently. Fire-and-forget.
+ */
+function announceAlertChange(
+  context: any,
+  before: ApplicationEmailSettings,
+  after: ApplicationEmailSettings
+): void {
+  const previous = teamAlertRecipients(before);
+  const current = teamAlertRecipients(after);
+  if (sameList(previous, current)) return;
+  logger.warn('Application alert addresses changed', {
+    userId: context.user?.id,
+    previous,
+    current,
+  });
+  const template = alertRecipientsChangedEmail({
+    changedBy: displayName(context.user ?? {}),
+    newRecipients: current,
+  });
+  void sendEmail({ to: previous, ...template }).then(
+    result =>
+      !result.sent &&
+      logger.error('Could not announce the alert address change', undefined, {
+        reason: result.reason,
+      }),
+    (error: unknown) =>
+      logger.error(
+        'Could not announce the alert address change',
+        error instanceof Error ? error : undefined
+      )
+  );
+}
+
 export const applicationEmailQueries = {
   getApplicationEmailSettings: async (_: unknown, _args: unknown, context: any) => {
     assertCanManageApplications(context);
@@ -99,23 +145,25 @@ export const applicationEmailMutations = {
   ) => {
     assertCanManageApplications(context);
     const tenantId = requireTenantId(context);
-    const saved = await saveApplicationEmailSettings(
-      context.prisma,
-      tenantId,
-      validOrThrow(settings)
-    );
+    const next = validOrThrow(settings);
+    const before = await loadApplicationEmailSettings(context.prisma, tenantId);
+    const saved = await saveApplicationEmailSettings(context.prisma, tenantId, next);
     logger.info('Application email settings saved', { tenantId, userId: context.user?.id });
+    announceAlertChange(context, before.settings, saved.settings);
     return asResult(saved);
   },
 
   resetApplicationEmailSettings: async (_: unknown, _args: unknown, context: any) => {
     assertCanManageApplications(context);
     const tenantId = requireTenantId(context);
+    const before = await loadApplicationEmailSettings(context.prisma, tenantId);
     logger.info('Application email settings reset to the defaults', {
       tenantId,
       userId: context.user?.id,
     });
-    return asResult(await resetApplicationEmailSettings(context.prisma, tenantId));
+    const reset = await resetApplicationEmailSettings(context.prisma, tenantId);
+    announceAlertChange(context, before.settings, reset.settings);
+    return asResult(reset);
   },
 
   /** Emails the full application to colleagues; replies go to the admin who sent it. */
@@ -130,6 +178,10 @@ export const applicationEmailMutations = {
     if (errors.length > 0) throw new ValidationError(errors.join(' '));
     if ((note ?? '').length > MAX_NOTE_LENGTH)
       throw new ValidationError(`The note must be ${MAX_NOTE_LENGTH} characters or fewer.`);
+    await assertSubmissionAllowed('sendApplicationToTeam', String(context.user?.id), {
+      limit: SEND_TO_TEAM_LIMIT_PER_HOUR,
+      windowSec: HOUR_SECONDS,
+    });
 
     const application = await context.prisma.rallyApplication.findFirst({
       where: { id: applicationId, tenantId, deletedAt: null },
@@ -154,7 +206,7 @@ export const applicationEmailMutations = {
 
     logger.info('Application sent to the team', {
       applicationId,
-      recipients: recipients.length,
+      recipients,
       userId: context.user?.id,
     });
     return { sentTo: recipients };

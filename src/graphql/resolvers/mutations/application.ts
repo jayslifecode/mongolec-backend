@@ -3,6 +3,7 @@ import { sendEmail } from '@/libs/email';
 import { adminApplicationNotificationEmail, type AdminApplicationEmailData } from '@/libs/email-templates/application';
 import { renderApplicationReceivedEmail } from '@/libs/application-emails/email-render';
 import { emailSettingsForSending, teamAlertRecipients } from '@/libs/application-emails/settings-store';
+import { sendTeamAlert } from '@/libs/application-emails/team-alert';
 import { createLogger } from '@/utils/logger';
 import { assertCanManageApplications, canManageApplications } from '@/utils/application-access';
 import { generateAcceptanceToken } from '@/libs/acceptance';
@@ -20,11 +21,7 @@ const ACCEPTANCE_MISSING = 'The acceptance letter has not been received yet.';
 /** Fire-and-forget team email; a template or send problem never fails the (saved) application. */
 function notifyTeamOfApplication(data: AdminApplicationEmailData, recipients: string[]): void {
   try {
-    void sendEmail({
-      to: recipients,
-      replyTo: data.email,
-      ...adminApplicationNotificationEmail(data),
-    }).catch((error: unknown) =>
+    void sendTeamAlert(recipients, adminApplicationNotificationEmail(data), data.email).catch((error: unknown) =>
       logger.error('Failed to send admin application notification email', error instanceof Error ? error : undefined)
     );
   } catch (error: unknown) {
