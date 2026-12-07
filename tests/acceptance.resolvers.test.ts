@@ -20,6 +20,9 @@ import { applicationMutations } from '../src/graphql/resolvers/mutations/applica
 import { sendEmail, getAdminNotifyEmail } from '../src/libs/email';
 import { deleteAcceptancePhoto, uploadAcceptancePhoto } from '../src/libs/acceptance/storage';
 
+/** Lets background work started by a resolver (fire-and-forget emails) finish. */
+const flushPromises = () => new Promise((resolve) => setImmediate(resolve));
+
 const TOKEN = 'A'.repeat(32);
 const JPEG_B64 = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]).toString('base64');
 const PDF_B64 = Buffer.from('%PDF-1.7 test').toString('base64');
@@ -182,7 +185,9 @@ describe('submitAcceptance (public)', () => {
       ipAddress: '1.2.3.4',
     });
     expect(Buffer.from(data.passportData).toString()).toBe('%PDF-1.7 test');
-    expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: 'team@example.com' }));
+    // The team alert is sent in the background once the organisation's email settings are read.
+    await flushPromises();
+    expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: ['team@example.com'] }));
   });
 
   it('a returning rider may reuse their past photo and bio (no upload)', async () => {
@@ -202,6 +207,7 @@ describe('approveApplication creates the private link and emails it', () => {
     const [{ data }] = ctx.prisma.rallyApplication.update.mock.calls[0];
     expect(data.status).toBe('APPROVED');
     expect(data.acceptanceToken).toMatch(/^[A-Za-z0-9_-]{32}$/);
+    await flushPromises();
     expect(sendEmail).toHaveBeenCalledWith(
       expect.objectContaining({ to: 'jane@example.com', html: expect.stringContaining(`/acceptance/${data.acceptanceToken}`) })
     );

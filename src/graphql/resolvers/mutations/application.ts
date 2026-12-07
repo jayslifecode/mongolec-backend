@@ -1,10 +1,9 @@
 import { assertSubmissionAllowed } from '@/middleware/submission-throttle';
-import { sendEmail, getAdminNotifyEmail } from '@/libs/email';
-import {
-  applicantConfirmationEmail,
-  adminApplicationNotificationEmail,
-  type AdminApplicationEmailData,
-} from '@/libs/email-templates/application';
+import { sendEmail } from '@/libs/email';
+import { adminApplicationNotificationEmail, type AdminApplicationEmailData } from '@/libs/email-templates/application';
+import { renderApplicationReceivedEmail } from '@/libs/application-emails/email-render';
+import { emailSettingsForSending, teamAlertRecipients } from '@/libs/application-emails/settings-store';
+import { sendTeamAlert } from '@/libs/application-emails/team-alert';
 import { createLogger } from '@/utils/logger';
 import { assertCanManageApplications, canManageApplications } from '@/utils/application-access';
 import { generateAcceptanceToken } from '@/libs/acceptance';
@@ -20,13 +19,9 @@ function getClientIp(context: any): string {
 const ACCEPTANCE_MISSING = 'The acceptance letter has not been received yet.';
 
 /** Fire-and-forget team email; a template or send problem never fails the (saved) application. */
-function notifyTeamOfApplication(data: AdminApplicationEmailData): void {
+function notifyTeamOfApplication(data: AdminApplicationEmailData, recipients: string[]): void {
   try {
-    void sendEmail({
-      to: getAdminNotifyEmail(),
-      replyTo: data.email,
-      ...adminApplicationNotificationEmail(data),
-    }).catch((error: unknown) =>
+    void sendTeamAlert(recipients, adminApplicationNotificationEmail(data), data.email).catch((error: unknown) =>
       logger.error('Failed to send admin application notification email', error instanceof Error ? error : undefined)
     );
   } catch (error: unknown) {
@@ -132,22 +127,21 @@ export const applicationMutations = {
         (application.rally?.title as { en?: string } | undefined)?.en ||
         application.rally?.slug ||
         'the rally';
-      const emailData = {
-        firstName: application.firstName,
-        lastName: application.lastName,
-        email: application.email,
-        rallyTitle,
-      };
+      const emailSettings = await emailSettingsForSending(context.prisma, application.tenantId ?? context.tenant?.id);
       void sendEmail({
         to: application.email,
-        ...applicantConfirmationEmail(emailData),
+        ...renderApplicationReceivedEmail(emailSettings.applicationReceived, {
+          firstName: application.firstName,
+          lastName: application.lastName,
+          rallyTitle,
+        }),
       }).catch((error: unknown) =>
         logger.error(
           'Failed to send applicant confirmation email',
           error instanceof Error ? error : undefined
         )
       );
-      notifyTeamOfApplication({ ...application, rallyTitle });
+      notifyTeamOfApplication({ ...application, rallyTitle }, teamAlertRecipients(emailSettings));
 
       return {
         success: true,
@@ -308,7 +302,7 @@ export const applicationMutations = {
         },
       });
 
-      void sendAcceptanceInvite(application, existing.rally);
+      void sendAcceptanceInvite(context.prisma, application, existing.rally);
 
       return application;
     } catch (error) {

@@ -11,6 +11,7 @@ import { teamSchema } from './team';
 import { rangerSchema } from './ranger';
 import { participantSchema } from './participant';
 import { acceptanceSchema } from './acceptance';
+import { applicationEmailsSchema } from './acceptance/application-emails';
 import { emailSchema } from './email';
 
 /**
@@ -63,6 +64,7 @@ export const typeDefs = [
   rangerSchema,
   participantSchema,
   acceptanceSchema,
+  applicationEmailsSchema,
   emailSchema,
 ];
 

@@ -5,7 +5,7 @@ jest.mock('../src/libs/email', () => ({
 
 import { applicationMutations } from '../src/graphql/resolvers/mutations/application';
 import { assertSubmissionAllowed } from '../src/middleware/submission-throttle';
-import { sendEmail } from '../src/libs/email';
+import { getAdminNotifyEmail, sendEmail } from '../src/libs/email';
 
 function buildContext(overrides: Partial<any> = {}) {
   return {
@@ -111,5 +111,57 @@ describe('Public submission hardening', () => {
 
       expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: 'jane@example.com' }));
     });
+  });
+});
+
+describe('application emails follow the saved settings (2026-12-07)', () => {
+  beforeEach(() => {
+    (sendEmail as jest.Mock).mockResolvedValue({ sent: true, id: 'email-1' });
+    (getAdminNotifyEmail as jest.Mock).mockReturnValue('info@rally4rangers.org');
+  });
+
+  it('sends the applicant the saved wording and the team alert to the saved addresses', async () => {
+    const saved = {
+      version: 1,
+      alertRecipients: ['manager@example.com', 'board@example.org'],
+      applicationReceived: {
+        subject: 'Got it, {first_name}!',
+        heading: 'Thank you',
+        paragraphs: ['We will be in touch about {rally}.'],
+        signOff: 'The team',
+      },
+    };
+    const context = buildContext();
+    context.req.ip = `10.2.${Math.floor(Math.random() * 250)}.1`;
+    context.prisma.setting = { findUnique: jest.fn().mockResolvedValue({ value: saved, updatedAt: new Date() }) };
+
+    await applicationMutations.submitRallyApplication(
+      null,
+      { data: { rallyId: 'rally-1', email: 'jane@example.com', firstName: 'Jane', lastName: 'Doe' } },
+      context
+    );
+
+    const calls = (sendEmail as jest.Mock).mock.calls.map(([email]) => email);
+    expect(calls).toContainEqual(expect.objectContaining({ to: 'jane@example.com', subject: 'Got it, Jane!' }));
+    expect(calls.find((email) => email.to === 'jane@example.com').html).toContain('We will be in touch about Mongolia 2027.');
+    expect(calls).toContainEqual(
+      expect.objectContaining({ to: ['manager@example.com', 'board@example.org'], subject: 'New rally application: Jane Doe for Mongolia 2027' })
+    );
+  });
+
+  it('falls back to the default wording and team address when the settings cannot be read', async () => {
+    const context = buildContext();
+    context.req.ip = `10.3.${Math.floor(Math.random() * 250)}.1`;
+    context.prisma.setting = { findUnique: jest.fn().mockRejectedValue(new Error('db down')) };
+
+    await applicationMutations.submitRallyApplication(
+      null,
+      { data: { rallyId: 'rally-1', email: 'jane@example.com', firstName: 'Jane', lastName: 'Doe' } },
+      context
+    );
+
+    const calls = (sendEmail as jest.Mock).mock.calls.map(([email]) => email);
+    expect(calls).toContainEqual(expect.objectContaining({ to: 'jane@example.com', subject: 'Your application for Mongolia 2027 has been received' }));
+    expect(calls).toContainEqual(expect.objectContaining({ to: ['info@rally4rangers.org'] }));
   });
 });

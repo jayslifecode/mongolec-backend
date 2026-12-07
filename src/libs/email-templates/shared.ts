@@ -13,6 +13,11 @@ export function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
+/** Subjects and preview lines are one line: line breaks (e.g. typed into a name) become spaces. */
+export function oneLine(text: string): string {
+  return text.replace(/[\r\n]+/g, ' ').trim();
+}
+
 export type EmailLayoutBrand = 'rally' | 'mec';
 
 export interface EmailLayoutOptions {
