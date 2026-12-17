@@ -23,18 +23,22 @@ const rallyName = (rally: { title: unknown; slug: string }): string =>
 
 async function assertNoApplicationYet(
   prisma: any,
-  where: { rallyId: string; email: string; tenantId: string },
+  { rallyId, email, tenantId }: { rallyId: string; email: string; tenantId: string },
   rally: { title: unknown; slug: string }
 ): Promise<void> {
-  // Deleted applications count too: the database allows one per email and rally.
-  const existing = await prisma.rallyApplication.findFirst({ where, select: { id: true, deletedAt: true } });
+  // Deleted applications count too: the database allows one per email and rally. Older rows may
+  // not be lower-case, so the email is compared without case.
+  const existing = await prisma.rallyApplication.findFirst({
+    where: { rallyId, email: { equals: email, mode: 'insensitive' }, tenantId },
+    select: { id: true, deletedAt: true },
+  });
   if (!existing) return;
   if (existing.deletedAt) {
     throw new ConflictError(
-      `${where.email} had an application for ${rallyName(rally)} that was deleted, so it cannot be added again.`
+      `${email} had an application for ${rallyName(rally)} that was deleted, so it cannot be added again.`
     );
   }
-  throw new ConflictError(`${where.email} already has an application for ${rallyName(rally)}.`);
+  throw new ConflictError(`${email} already has an application for ${rallyName(rally)}.`);
 }
 
 export const manualApplicationMutations = {
@@ -59,10 +63,14 @@ export const manualApplicationMutations = {
     );
     if (shouldApprove) await assertRallyHasRoom(context.prisma, rally);
 
-    let created;
+    // Added and approved together, so a failed approve never leaves a stray Pending application.
+    let application;
     try {
-      created = await context.prisma.rallyApplication.create({
-        data: manualApplicationData(fields, tenantId, userDisplayName(context.user)),
+      application = await context.prisma.$transaction(async (tx: any) => {
+        const created = await tx.rallyApplication.create({
+          data: manualApplicationData(fields, tenantId, userDisplayName(context.user)),
+        });
+        return shouldApprove ? approveApplicationRecord(tx, created, context.user.id) : created;
       });
     } catch (error: unknown) {
       if ((error as { code?: string })?.code === UNIQUE_VIOLATION) {
@@ -70,11 +78,14 @@ export const manualApplicationMutations = {
       }
       throw error;
     }
-    logger.info('Application added by hand', { applicationId: created.id, addedBy: context.user.id });
+    logger.info('Application added by hand', {
+      applicationId: application.id,
+      addedBy: context.user.id,
+      approved: shouldApprove,
+    });
 
-    if (!shouldApprove) return { application: created, acceptanceEmailSent: false };
+    if (!shouldApprove) return { application, acceptanceEmailSent: false };
 
-    const application = await approveApplicationRecord(context.prisma, created, context.user.id);
     const sent = await sendAcceptanceInvite(context.prisma, application, rally).catch(
       (error: unknown) => {
         logger.error('Acceptance invite failed', error instanceof Error ? error : undefined);

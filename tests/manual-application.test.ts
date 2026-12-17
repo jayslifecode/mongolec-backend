@@ -40,7 +40,7 @@ function buildContext({
   existing = null as any,
   approvedCount = 0,
 } = {}) {
-  return {
+  const ctx = {
     tenant: { id: 'tenant-1', slug: 'rally-for-rangers' },
     user,
     prisma: {
@@ -63,8 +63,10 @@ function buildContext({
           ),
       },
       setting: { findUnique: jest.fn().mockResolvedValue(null) },
-    },
+    } as any,
   } as any;
+  ctx.prisma.$transaction = jest.fn((work: (tx: any) => unknown) => work(ctx.prisma));
+  return ctx;
 }
 
 const add = (data: Record<string, unknown>, ctx = buildContext()) =>
@@ -138,10 +140,22 @@ describe('adding an application by hand (former riders who never fill in the for
     );
     expect(ctx.prisma.rallyApplication.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { rallyId: 'rally-ro', email: 'bill.marsh@example.com', tenantId: 'tenant-1' },
+        where: {
+          rallyId: 'rally-ro',
+          email: { equals: 'bill.marsh@example.com', mode: 'insensitive' },
+          tenantId: 'tenant-1',
+        },
       })
     );
     expect(ctx.prisma.rallyApplication.create).not.toHaveBeenCalled();
+  });
+
+  it('adds and approves together: a failed approve leaves no pending application behind', async () => {
+    const ctx = buildContext();
+    ctx.prisma.rally.update.mockRejectedValue(new Error('connection reset'));
+    await expect(add({ ...INPUT, approve: true }, ctx)).rejects.toThrow('connection reset');
+    expect(ctx.prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(sendEmail).not.toHaveBeenCalled();
   });
 
   it('explains when the earlier application was deleted', async () => {
