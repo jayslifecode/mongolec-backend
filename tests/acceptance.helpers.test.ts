@@ -115,12 +115,16 @@ describe('validateAcceptanceInput', () => {
     ]);
   });
 
-  it('requires a photo and bio unless the rider reuses a past profile we actually have', () => {
+  it('lets the rider leave out the photo and bio (feedback 2026-12-17: they are optional)', () => {
     const noPhoto = validInput({ photo: null, bio: '  ' });
-    expect(validateAcceptanceInput(noPhoto, { hasPastProfile: false })).toEqual([
-      'Please upload your photo.',
-      'Please write or paste your bio.',
-    ]);
+    expect(validateAcceptanceInput(noPhoto, { hasPastProfile: false })).toEqual([]);
+    expect(
+      validateAcceptanceInput({ ...noPhoto, bio: 'x'.repeat(5001) }, { hasPastProfile: false })
+    ).toEqual(['Your bio must be 5000 characters or fewer.']);
+  });
+
+  it('only reuses a past photo and bio we actually have', () => {
+    const noPhoto = validInput({ photo: null, bio: '  ' });
     expect(validateAcceptanceInput({ ...noPhoto, usePastPhotoAndBio: true }, { hasPastProfile: true })).toEqual([]);
     expect(validateAcceptanceInput({ ...noPhoto, usePastPhotoAndBio: true }, { hasPastProfile: false })).toEqual([
       "We don't have a past photo and bio for you yet. Please upload them.",

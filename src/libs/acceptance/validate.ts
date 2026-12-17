@@ -155,11 +155,9 @@ export function validateAcceptanceInput(
   add(input.agreedToCommitment !== true, 'Please agree to the Letter of Commitment.');
   add(input.agreedToLiability !== true, 'Please agree to the liability agreement.');
 
+  // Photo and bio are optional (feedback 2026-12-17); the roster shows a placeholder without a photo.
   if (input.usePastPhotoAndBio) {
     add(!hasPastProfile, "We don't have a past photo and bio for you yet. Please upload them.");
-  } else {
-    add(!input.photo, 'Please upload your photo.');
-    add(blank(input.bio), 'Please write or paste your bio.');
   }
   add(tooLong(input.bio, MAX_TEXT), 'Your bio must be 5000 characters or fewer.');
 
