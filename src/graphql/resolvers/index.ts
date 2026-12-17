@@ -44,6 +44,7 @@ import { tenantMutations } from './mutations/tenant';
 import { uploadResolvers } from './mutations/upload';
 import { rallyMutations } from './mutations/rally';
 import { applicationMutations } from './mutations/application';
+import { manualApplicationMutations } from './mutations/manual-application';
 import { nominationMutations } from './mutations/nomination';
 import { storyMutations } from './mutations/story';
 import { mediaMutations } from './mutations/media';
@@ -284,6 +285,7 @@ export const resolvers = {
     ...acceptanceMutations,
     ...acceptanceLetterMutations,
     ...applicationEmailMutations,
+    ...manualApplicationMutations,
     ...emailCampaignMutations,
     ...contactReplyMutations,
   },

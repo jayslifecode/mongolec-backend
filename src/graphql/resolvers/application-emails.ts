@@ -25,6 +25,7 @@ import { assertSubmissionAllowed } from '@/middleware/submission-throttle';
 import { assertCanManageApplications } from '@/utils/application-access';
 import { NotFoundError, ValidationError } from '@/utils/errors';
 import { createLogger } from '@/utils/logger';
+import { userDisplayName as displayName } from '@/utils/user-display-name';
 
 /**
  * Admin side of the application emails (2026-12-07): who gets the team alerts, the wording of the
@@ -63,16 +64,6 @@ function validOrThrow(value: unknown): ApplicationEmailSettings {
   const { settings, errors } = validateApplicationEmailSettings(value);
   if (!settings) throw new ValidationError(errors.join(' '));
   return settings;
-}
-
-function displayName(user: {
-  firstName?: string | null;
-  lastName?: string | null;
-  email?: string | null;
-}): string {
-  return (
-    [user.firstName, user.lastName].filter(Boolean).join(' ').trim() || user.email || 'A team admin'
-  );
 }
 
 const sameList = (a: readonly string[], b: readonly string[]) =>

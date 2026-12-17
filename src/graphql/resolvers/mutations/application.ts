@@ -6,7 +6,7 @@ import { emailSettingsForSending, teamAlertRecipients } from '@/libs/application
 import { sendTeamAlert } from '@/libs/application-emails/team-alert';
 import { createLogger } from '@/utils/logger';
 import { assertCanManageApplications, canManageApplications } from '@/utils/application-access';
-import { generateAcceptanceToken } from '@/libs/acceptance';
+import { approveApplicationRecord, assertRallyHasRoom } from '@/libs/acceptance/approve';
 import { sendAcceptanceInvite } from '@/libs/acceptance/invite-email';
 import { syncConfirmedRider } from '@/libs/acceptance/confirm';
 
@@ -263,44 +263,8 @@ export const applicationMutations = {
         throw new Error('Application not found');
       }
 
-      // Check if rally has space
-      if (existing.rally.maxParticipants) {
-        const confirmedCount = await context.prisma.rallyApplication.count({
-          where: {
-            rallyId: existing.rallyId,
-            status: { in: ['APPROVED', 'CONFIRMED'] },
-            deletedAt: null,
-          },
-        });
-
-        if (confirmedCount >= existing.rally.maxParticipants) {
-          throw new Error('Rally is fully booked');
-        }
-      }
-
-      // Approve application. The private acceptance-letter link is created once and kept, so a
-      // link already sent keeps working if the application is approved again.
-      const application = await context.prisma.rallyApplication.update({
-        where: { id },
-        data: {
-          status: 'APPROVED',
-          reviewedAt: new Date(),
-          reviewedBy: context.user.id,
-          ...(notes && { reviewNotes: { note: notes, type: 'approval' } }),
-          ...(!existing.acceptanceToken && {
-            acceptanceToken: generateAcceptanceToken(),
-            acceptanceTokenCreatedAt: new Date(),
-          }),
-        },
-      });
-
-      // Update rally participant count
-      await context.prisma.rally.update({
-        where: { id: existing.rallyId },
-        data: {
-          currentParticipants: { increment: 1 },
-        },
-      });
+      await assertRallyHasRoom(context.prisma, existing.rally);
+      const application = await approveApplicationRecord(context.prisma, existing, context.user.id, notes);
 
       void sendAcceptanceInvite(context.prisma, application, existing.rally);
 
