@@ -10,6 +10,7 @@ import {
   validateAcceptanceInput,
   type SubmitAcceptanceInput,
 } from '../src/libs/acceptance';
+import { DEFAULT_ACCEPTANCE_TEMPLATE } from '../src/libs/acceptance/letter-template';
 
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -121,6 +122,25 @@ describe('validateAcceptanceInput', () => {
     expect(
       validateAcceptanceInput({ ...noPhoto, bio: 'x'.repeat(5001) }, { hasPastProfile: false })
     ).toEqual(['Your bio must be 5000 characters or fewer.']);
+  });
+
+  it('requires the photo and bio when the letter switch says so, unless the rider reuses past ones', () => {
+    const letter = {
+      ...DEFAULT_ACCEPTANCE_TEMPLATE,
+      photoBio: { ...DEFAULT_ACCEPTANCE_TEMPLATE.photoBio, required: true },
+    };
+    const noPhoto = validInput({ photo: null, bio: '  ' });
+    expect(validateAcceptanceInput(noPhoto, { hasPastProfile: false, letter })).toEqual([
+      'Please upload your photo.',
+      'Please write or paste your bio.',
+    ]);
+    expect(
+      validateAcceptanceInput(
+        { ...noPhoto, usePastPhotoAndBio: true },
+        { hasPastProfile: true, letter }
+      )
+    ).toEqual([]);
+    expect(validateAcceptanceInput(validInput(), { hasPastProfile: false, letter })).toEqual([]);
   });
 
   it('only reuses a past photo and bio we actually have', () => {

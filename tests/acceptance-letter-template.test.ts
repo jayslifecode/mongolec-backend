@@ -232,3 +232,32 @@ describe('review follow-ups (2026-12-04)', () => {
     }
   });
 });
+
+describe('photo and bio switch (feedback 2026-12-17)', () => {
+  it('leaves the photo and bio optional by default', () => {
+    expect(DEFAULT_ACCEPTANCE_TEMPLATE.photoBio.required).toBe(false);
+  });
+
+  it('keeps the switch when the team saves the letter, and treats anything but true as off', () => {
+    const template = clone();
+    template.photoBio = { ...template.photoBio, required: true };
+    expect(validateLetterTemplate(template).template?.photoBio.required).toBe(true);
+    const notBoolean = { ...clone(), photoBio: { intro: 'Hi', required: 'yes' } };
+    expect(validateLetterTemplate(notBoolean).template?.photoBio.required).toBe(false);
+  });
+
+  it('reads a letter saved before the switch existed as optional', () => {
+    const merged = mergeWithDefaults({
+      version: 1,
+      photoBio: { intro: 'Your photo goes on the site.' },
+    });
+    expect(merged.photoBio).toEqual({ intro: 'Your photo goes on the site.', required: false });
+  });
+
+  it('sends the switch to the rider with the rendered letter', () => {
+    const template = clone();
+    template.photoBio = { ...template.photoBio, required: true };
+    const letter = renderLetter(template, letterValues(MONGOLIA_2027, 'Peter'));
+    expect(letter.photoBio.required).toBe(true);
+  });
+});
