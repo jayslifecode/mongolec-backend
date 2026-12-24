@@ -43,7 +43,8 @@ export interface AcceptanceLetterTemplate {
   letter: { title: string; paragraphs: string[]; signOff: string };
   commitment: { intro: string; items: string[]; payment: string[]; agreement: string };
   liability: { documentUrl: string; agreementBefore: string; linkText: string; agreementAfter: string };
-  photoBio: { intro: string };
+  /** `required`: riders must add a photo and bio (the team's switch, feedback 2026-12-17). */
+  photoBio: { intro: string; required: boolean };
   details: DetailsConfig;
   customQuestions: CustomQuestion[];
 }
@@ -92,6 +93,7 @@ export const DEFAULT_ACCEPTANCE_TEMPLATE: AcceptanceLetterTemplate = {
   },
   photoBio: {
     intro: 'Your photo and bio are posted on the Rally for Rangers website with your fellow riders.',
+    required: false,
   },
   details: {
     shippingAddress: { enabled: true, label: 'Shipping address' },
@@ -313,7 +315,10 @@ export function validateLetterTemplate(value: unknown): { template?: AcceptanceL
         ? (liability.agreementAfter as string).trimEnd()
         : '',
     },
-    photoBio: { intro: checkText(errors, photoBio.intro, 'Photo & bio introduction', LIMITS.paragraph, false) },
+    photoBio: {
+      intro: checkText(errors, photoBio.intro, 'Photo & bio introduction', LIMITS.paragraph, false),
+      required: photoBio.required === true,
+    },
     details: checkDetails(errors, value.details),
     customQuestions: checkQuestions(errors, value.customQuestions),
   };

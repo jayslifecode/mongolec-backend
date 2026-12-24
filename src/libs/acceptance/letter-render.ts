@@ -147,7 +147,7 @@ export function renderLetter(template: AcceptanceLetterTemplate, values: LetterV
       linkText: fill(liability.linkText),
       agreementAfter: fill(liability.agreementAfter),
     },
-    photoBio: { intro: fill(photoBio.intro) },
+    photoBio: { intro: fill(photoBio.intro), required: photoBio.required },
     details: {
       shippingAddress: { ...details.shippingAddress, label: fill(details.shippingAddress.label) },
       tshirtSize: { ...details.tshirtSize, label: fill(details.tshirtSize.label) },
